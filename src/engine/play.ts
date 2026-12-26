@@ -60,7 +60,7 @@ export class Play {
   private busyUntil = 0;
   private ptrs = new Map<number, Ptr>();
   private mode: 'idle' | 'drag' | 'pan' | 'pinch' | 'tray' | 'trayScroll' = 'idle';
-  private held: { g: Group; id: number; px: number; py: number; x: number; y: number; r: number; fromTray: number; moved: boolean; lift: number; scale: number } | null = null;
+  private held: { g: Group; id: number; px: number; py: number; x: number; y: number; r: number; fromTray: number; moved: boolean; lift: number; scale: number; inside: boolean } | null = null;
   private twist: { id: number; a: number; r: number } | null = null;
   private pinch: { d: number; zoom: number; wx: number; wy: number } | null = null;
   private trayPress = -1;
@@ -470,7 +470,7 @@ export class Play {
 
   private grab(piece: number, pointer: number, x: number, y: number) {
     const g = this.game.group(piece), [wx, wy] = this.toWorld(x, y), [px, py] = this.game.unmap(g, wx, wy);
-    this.held = { g, id: pointer, px, py, x: g.x, y: g.y, r: g.r, fromTray: -1, moved: false, lift: 0, scale: 1 };
+    this.held = { g, id: pointer, px, py, x: g.x, y: g.y, r: g.r, fromTray: -1, moved: false, lift: 0, scale: 1, inside: false };
     this.game.mark();
     this.game.raise(g);
     this.view.bringUp(g.id, g.pieces);
@@ -483,7 +483,7 @@ export class Play {
     const at = this.game.tray.indexOf(piece), g = this.game.group(piece), p = this.pz.pieces[piece];
     this.game.fromTray(piece);
     this.game.raise(g);
-    this.held = { g, id: pointer, px: p.cx, py: p.cy, x: g.x, y: g.y, r: g.r, fromTray: at, moved: true, lift: 0, scale: 1 };
+    this.held = { g, id: pointer, px: p.cx, py: p.cy, x: g.x, y: g.y, r: g.r, fromTray: at, moved: true, lift: 0, scale: 1, inside: false };
     this.view.bringUp(g.id, g.pieces);
     this.mode = 'drag';
     const ptr = this.ptrs.get(pointer); if (ptr) { ptr.x = x; ptr.y = y; }
@@ -611,8 +611,10 @@ export class Play {
     if (!h?.moved || !p || this.overTray(p.x, p.y)) return false;
     const a = this.area(), m = 44, v = (d: number) => Math.min(1, Math.max(0, 1 - d / m)) ** 1.5;
     // only when the pointer is really being pushed against the edge, not right after grabbing near it
-    const push = Math.hypot(p.x - p.sx, p.y - p.sy) > 30;
-    const vx = push ? v(p.x - a.x) - v(a.x + a.w - p.x) : 0, vy = push ? v(p.y - a.y) - v(a.y + a.h - p.y) : 0;
+    let vx = v(p.x - a.x) - v(a.x + a.w - p.x), vy = v(p.y - a.y) - v(a.y + a.h - p.y);
+    // A piece picked up at the rim or from the tray must come inside first; nothing moves while a second finger turns it.
+    if (!vx && !vy) this.held!.inside = true;
+    if (!this.held!.inside || this.twist) vx = vy = 0;
     if (!vx && !vy) return false;
     this.cam.x += vx * dt * 0.75; this.cam.y += vy * dt * 0.75; this.clampCam(); this.follow();
     return true;

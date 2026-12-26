@@ -37,12 +37,16 @@ describe('joining', () => {
     for (const o of g.groups.values()) if (o.pieces[0] !== e.a && o.pieces[0] !== e.b) o.x += 1e5;
     align(g, e.a, e.b, c * 0.3, 0); expect(g.settle(g.group(e.a), opt(g)).joined).toEqual([]);
     for (const dr of [90, 180, 270, 45, 8]) { align(g, e.a, e.b, 0, 0, dr); expect(g.settle(g.group(e.a), opt(g)).joined).toEqual([]); }
-    align(g, e.a, e.b, c * 0.08, -c * 0.08, 4);
-    const res = g.settle(g.group(e.a), opt(g));
-    expect(res.joined.length).toBe(1);
-    expect(g.groups.size).toBe(8);
-    // the second attempt has nothing left to join
-    expect(g.settle(res.group, opt(g)).joined).toEqual([]);
+    // 0.05·√2 + the shift a 4° turn gives the cut line (< 0.06) stays inside 0.15 whichever way they add up
+    const near = g.state();
+    for (const r of [0, 90, 180, 270]) for (const [sx, sy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      g.load(near); g.group(e.b).r = r; align(g, e.a, e.b, sx * c * 0.05, sy * c * 0.05, 4);
+      const res = g.settle(g.group(e.a), opt(g));
+      expect(res.joined.length).toBe(1);
+      expect(g.groups.size).toBe(8);
+      // the second attempt has nothing left to join
+      expect(g.settle(res.group, opt(g)).joined).toEqual([]);
+    }
   });
   it('joined pieces share one exact transform, also after 5000 moves and turns', () => {
     const g = make(9); const e = neighbours(g)[0];

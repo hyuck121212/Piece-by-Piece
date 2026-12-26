@@ -13,3 +13,4 @@ android/app/src/main/assets/public/
 test-results/
 .DS_Store
 keystore.properties
+release/

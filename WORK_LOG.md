@@ -25,3 +25,19 @@ Chrome, AMD Radeon 680M. 재현: `npx vite --port 5199` 후 `node bench/spike.mj
 - 4~2000개 모든 정수에서 조각 수가 정확히 일치. 소수처럼 행렬로 못 나누는 수는 행마다 조각이 하나 차이 나게 나눈다.
 - CPU 재조립과 GPU 재조립 모두 누락 0, 중복 0, MAE 0.
 - 단위 테스트 35초 → 파일 분리와 병렬 실행으로 4.9초 (71개 그대로).
+
+## 6~11차 화면, 소리, 저장, 플레이 시험
+- 브라우저 시험 20개, 단위 시험 71개 통과. 수치와 고친 결함은 `docs/TESTING.md`에 있다.
+- 단위 시험 하나가 가끔 실패했던 것은 시험이 준 어긋남이 허용 거리를 넘을 수 있었기 때문. 시험 값을 고치고 20회 연속 통과 확인.
+
+## 12차 앱
+- Android: compileSdk 36에 맞춰 androidx 버전을 낮췄다(설치된 SDK가 36이고, 37은 라이선스 동의와 내려받기가 필요).
+- 서명 키: `.tooling/keys/release.jks`, 비밀번호는 `android/keystore.properties`. 둘 다 git에서 제외. **같은 키가 있어야 앱을 업데이트할 수 있으니 따로 보관할 것.**
+- iOS: 프로젝트 생성까지. Windows에서 심볼릭 링크 권한이 없어 `cap sync ios`는 Mac에서 마쳐야 한다.
+
+## 13차 시연 자료
+- `scripts/record_demo.mjs`(영상), `scripts/make_media.mjs`(스크린샷, GIF, 링크 미리보기). FFmpeg 경로는 `FFMPEG`로 준다.
+
+## 남은 일
+- GitHub 저장소 생성, Pages, Release 공개 (소유자 확인 뒤 진행)
+- 실제 Android 기기 또는 에뮬레이터 시험, Mac에서 iOS 빌드, Firefox 시험

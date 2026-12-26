@@ -2,7 +2,7 @@
 // usage: node tests/e2e/run.mjs [name-filter …]   (URL=http://… to test another address)
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat } from 'node:fs/promises';
 import { devices } from 'playwright';
 import { launch } from '../../scripts/chrome.mjs';
 
@@ -105,6 +105,12 @@ const T = {
     const o = [s.from[0] + 24, s.from[1]], R = o[0] > 300 ? -90 : 90; await f.down(o, [o[0] + R, o[1]]); for (let k = 1; k <= 9; k++) await f.move(o, [o[0] + R * Math.cos((k * Math.PI) / 18), o[1] + R * Math.sin((k * Math.PI) / 18)]);
     const r1 = await p.evaluate((i) => __play.game.group(i).r, s.id); assert.equal((r1 - r0 + 360) % 360, 90, `twist ${r0}->${r1}`); await f.up();
   },
+  async 'tray-hold-stays-put'(p) {
+    // resting a piece right above the tray must not scroll the board away; pushing into the edge later must
+    await begin(p, { n: 16, options: { settings: { options: { start: 'tray' } } } }); const f = await finger(p), cam = () => p.evaluate(() => __play.cam.y), s = await plan(p), y0 = await cam(), a = await p.evaluate(() => __play.area());
+    await f.down(s.from); for (let k = 1; k <= 6; k++) await f.move([s.from[0], s.from[1] - k * 9]); await p.waitForTimeout(900); assert.equal(await cam(), y0, 'board stays');
+    await f.move([200, a.y + a.h / 2]); await p.waitForTimeout(80); await f.move([200, a.y + a.h - 3]); await p.waitForTimeout(500); assert.notEqual(await cam(), y0, 'pushing against the edge scrolls'); await f.up();
+  },
   async 'wrong-neighbours-never-join'(p) {
     await begin(p, { n: 25 });
     const r = await p.evaluate(async () => {
@@ -201,11 +207,11 @@ const T = {
   async 'landscape-phone'(p) { await begin(p, { n: 25, art: 'lion', rot: '90°', options: { settings: { options: { start: 'tray' } } } }); await p.screenshot({ path: '.tooling/shots/e2e-land.png' }); assert.equal(await p.evaluate(() => { const r = document.querySelector('.tools').getBoundingClientRect(); return r.bottom <= innerHeight && r.left >= 0 && r.top >= 0; }), true); },
   async 'tablet'(p) { await begin(p, { n: 100, art: 'harvesters', options: { settings: { options: { start: 'tray' } } } }); await p.screenshot({ path: '.tooling/shots/e2e-tablet.png' }); await p.setViewportSize({ width: 1080, height: 810 }); await p.waitForTimeout(400); await p.screenshot({ path: '.tooling/shots/e2e-tablet-land.png' }); },
 };
-const DEVICE = { 'touch-solve-from-tray': PHONE, 'touch-pinch-pan-twist': PHONE, 'landscape-phone': LAND, tablet: TAB };
+const DEVICE = { 'touch-solve-from-tray': PHONE, 'touch-pinch-pan-twist': PHONE, 'tray-hold-stays-put': PHONE, 'landscape-phone': LAND, tablet: TAB };
 
 const want = process.argv.slice(2), names = Object.keys(T).filter((n) => !want.length || want.some((w) => n.includes(w)));
 const b = await launch({ headless: true, args: ['--enable-gpu', '--use-angle=d3d11'] }), t0 = Date.now(); let bad = 0;
-const queue = [...names];
+const queue = [...names]; await mkdir('.tooling/shots', { recursive: true });
 await Promise.all(Array.from({ length: Math.min(5, queue.length) }, async () => {
   for (let n; (n = queue.shift());) {
     const c = await b.newContext(DEVICE[n] ?? DESK), p = await c.newPage(), errs = [], s = Date.now(); p.setDefaultTimeout(12000); p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/PictureError|puzzle file|ERR_INTERNET|Failed to load|not a puzzle/.test(m.text()) && errs.push(m.text()));

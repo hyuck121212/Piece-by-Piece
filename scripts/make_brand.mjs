@@ -6,6 +6,7 @@ export const mark = (b = '#24443c') => `<path fill="#f4ab2b" d="M14 8H31${CUT}H1
 const BG = '#dce5df';
 const tile = (r, k) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="${r}" fill="${BG}"/><g transform="translate(32 32) scale(${k}) translate(-34 -31)">${mark()}</g></svg>`;
 const fg = (k) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><g transform="translate(32 32) scale(${k}) translate(-34 -31)">${mark()}</g></svg>`;
+if (import.meta.main) {
 await writeFile('public/icon.svg', tile(14, 0.86));
 const b = await launch({ headless: true }), p = await b.newPage();
 async function png(svg, size, file) {
@@ -23,3 +24,4 @@ if (process.argv.includes('--ios')) {
 }
 for (const j of jobs) await png(...j);
 await b.close(); console.log(jobs.length, 'icons');
+}

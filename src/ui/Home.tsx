@@ -7,10 +7,12 @@ import { getLang, t } from './i18n.ts';
 import * as session from './session.ts';
 
 export function GameCard({ g, onOpen, onDelete }: { g: SavedGame; onOpen: () => void; onDelete?: () => void }) {
-  const url = useUrl(g.snap), art = g.pictureId.startsWith('art:') ? artUrl(g.pictureId.slice(4), true) : undefined;
+  const [thumb, setThumb] = useState<Blob>(), url = useUrl((g.progress > 0 && g.snap) || thumb), art = g.pictureId.startsWith('art:') ? artUrl(g.pictureId.slice(4), true) : undefined;
   const pct = Math.round(g.progress * 100);
+  // a game that was closed abruptly has no snapshot of the board yet: show its picture
+  useEffect(() => { let on = true; if (!g.pictureId.startsWith('art:')) void session.loadPicture(g.pictureId).then((p) => { if (on) setThumb(p?.thumb); }); return () => { on = false; }; }, [g.pictureId]);
   return <div className="card game">
-    <button type="button" className="shot" onClick={onOpen} aria-label={`${g.name} ${pct}%`}>{url || art ? <img src={(!pct && art) || url || art} alt="" /> : <Icon n="photo" s={40} />}<span className="bar"><i style={{ width: `${pct}%` }} /></span></button>
+    <button type="button" className="shot" onClick={onOpen} aria-label={`${g.name} ${pct}%`}>{url || art ? <img src={(!g.progress && art) || url || art} alt="" /> : <Icon n="photo" s={40} />}<span className="bar"><i style={{ width: `${pct}%` }} /></span></button>
     <div className="meta"><b>{g.name}</b><small>{t('pieces', { n: g.options.count })} · {pct}%</small></div>
     {onDelete && <Btn icon="trash" kind="ghost" label={t('remove')} onClick={onDelete} />}
   </div>;

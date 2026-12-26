@@ -55,6 +55,6 @@ export function Settings({ install }: { install: (() => void) | null }) {
       <div className="field"><h3>{t('keys')}</h3><p className="note">{t('keysNote')}</p></div></section>
     <section><h1>{t('data')}</h1><p className="note">{t('dataNote')}</p>{u !== null && <p className="note">{t('used', { u: bytes(u) })}</p>}<Btn icon="trash" kind="danger" onClick={() => setAsk(true)}>{t('wipe')}</Btn></section>
     {install && <section><Btn icon="down" kind="main" onClick={install}>{t('install')}</Btn></section>}
-    <section><h1>{t('about')}</h1><p className="note">{t('aboutNote')}</p></section>
+    <section><h1>{t('about')}</h1><p className="note">{t('aboutNote')}</p><p className="note"><a href="./licenses.txt" target="_blank" rel="noreferrer">{t('licenses')}</a></p></section>
     {ask && <Ask text={t('wipeAsk')} yes={t('wipe')} onNo={() => setAsk(false)} onYes={async () => { await session.wipeAll(); setAsk(false); }} />}</main>;
 }

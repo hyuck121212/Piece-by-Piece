@@ -37,7 +37,7 @@ export function App() {
     say(t(k), true);
   }, [say]);
 
-  const openArt = useCallback(async (id: string) => { try { setSetup(await session.artPicture(id)); go('setup'); } catch (e) { failed(e); } }, [failed]);
+  const openArt = useCallback(async (id: string) => { try { setSetup(await session.artPicture(id)); go(`setup?art=${id}`); } catch (e) { failed(e); } }, [failed]);
   const openGame = useCallback(async (g: SavedGame | undefined) => {
     const pic = g && (await session.loadPicture(g.pictureId).catch(() => undefined));
     if (!g || !pic) { say(t('errMissing'), true); go('', true); return; }
@@ -56,7 +56,7 @@ export function App() {
       if (h.startsWith('#/new?')) {
         // shared settings for a built-in picture
         const q = Object.fromEntries(new URLSearchParams(h.slice(6))), id = q.art;
-        if (ART.some((a) => a.id === id)) { const o = cleanOptions({ ...getSettings().options, ...q, count: +q.count || 64, complexity: +q.complexity || 2, limit: +q.limit || 20 }); setSettings({ options: o }); void session.artPicture(id).then((p) => { setSetup(p); go('setup', true); }, failed); } else go('', true);
+        if (ART.some((a) => a.id === id)) { const o = cleanOptions({ ...getSettings().options, ...q, count: +q.count || 64, complexity: +q.complexity || 2, limit: +q.limit || 20 }); setSettings({ options: o }); void session.artPicture(id).then((p) => { setSetup(p); go(`setup?art=${id}`, true); }, failed); } else go('', true);
         return;
       }
       setView(parse()); scrollTo(0, 0);
@@ -74,7 +74,9 @@ export function App() {
   useEffect(() => {
     if (view.v === 'play' && playing?.game.id !== view.id) void session.loadGame(view.id).then(openGame);
     if (view.v !== 'play' && playing) setPlaying(null);
-    if ((view.v === 'edit' && !draft) || (view.v === 'setup' && !setup)) go('', true);
+    const art = view.v === 'setup' ? new URLSearchParams(location.hash.split('?')[1]).get('art') : null;
+    if (art && ART.some((a) => a.id === art)) { if (setup?.id !== `art:${art}`) void session.artPicture(art).then(setSetup, (e) => { failed(e); go('', true); }); }
+    else if ((view.v === 'edit' && !draft) || (view.v === 'setup' && !setup)) go('', true);
   }, [view]);
 
   useEffect(() => {
