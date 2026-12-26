@@ -20,7 +20,9 @@ export interface Look {
 export interface Audit extends ImageDiff { width: number; height: number; missing: number; twice: number }
 
 /** Something drawn as one body: a group, or a loose piece. */
-interface Unit { key: number; pieces: number[]; start: number; count: number; /** body part inside the range */ from: number; len: number; ibo: WebGLBuffer | null; cx: number; cy: number; rad: number; live: boolean }
+/** A slice of an index buffer: shadows from `a`, faces from `b`, rims from `c`, ending at `d`. */
+interface Seg { base: boolean; a: number; b: number; c: number; d: number }
+interface Unit { key: number; pieces: number[]; segs: Seg[]; cx: number; cy: number; rad: number }
 
 const PIECE_VS = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
@@ -151,9 +153,11 @@ export class Renderer {
   private tex!: WebGLTexture;
   private dataTex!: WebGLTexture;
   private edgeTex!: WebGLTexture;
-  private base: Unit[] = [];
-  private tops: Unit[] = [];
+  /** Everything on the table, back to front. */
+  private list: Unit[] = [];
   private live = new Map<number, Unit>();
+  /** The slice that holds each piece. Joining and raising only regroup slices; no buffer is rebuilt. */
+  private seg: (Seg | undefined)[] = [];
   private edgeDirty = true;
 
   constructor(canvas: HTMLCanvasElement, antialias = true) {
@@ -238,7 +242,7 @@ export class Renderer {
       for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
     }
     this.edgeDirty = true;
-    this.base = []; this.tops = []; this.live.clear();
+    this.list = []; this.seg = []; this.live.clear();
   }
   private filter(smooth: boolean) {
     const gl = this.gl;
@@ -256,63 +260,61 @@ export class Renderer {
 
   // ---- draw order ---------------------------------------------------------
 
-  private indices(units: { pieces: number[] }[]): { data: Uint32Array; starts: number[]; mids: number[] } {
-    const { index, range } = this.mesh, mids: number[] = [];
-    let total = 0;
-    for (const u of units) for (const p of u.pieces) total += range[p * 4 + 3] - range[p * 4];
-    const data = new Uint32Array(total), starts: number[] = [];
-    let k = 0;
-    for (const u of units) {
-      starts.push(k);
-      // a whole body at a time: all its shadows, then all faces, then all rims
-      for (let part = 0; part < 3; part++) {
-        if (part) mids.push(k);
-        for (const p of u.pieces) { const s = range[p * 4 + part], e = range[p * 4 + part + 1]; data.set(index.subarray(s, e), k); k += e - s; }
-      }
-    }
-    starts.push(k);
-    return { data, starts, mids };
-  }
   private unit(key: number, pieces: number[]): Unit {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const segs = new Set<Seg>(), r = this.mesh.range;
     for (const id of pieces) {
       const p = this.pz.pieces[id];
       x0 = Math.min(x0, p.cx); x1 = Math.max(x1, p.cx); y0 = Math.min(y0, p.cy); y1 = Math.max(y1, p.cy);
+      segs.add(this.seg[id] ??= { base: false, a: r[id * 4], b: r[id * 4 + 1], c: r[id * 4 + 2], d: r[id * 4 + 3] });
     }
-    return { key, pieces: [...pieces], start: 0, count: 0, from: 0, len: 0, ibo: null, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, rad: Math.hypot(x1 - x0, y1 - y0) / 2 + this.pz.cell * 1.3, live: true };
+    return { key, pieces: [...pieces], segs: [...segs], cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, rad: Math.hypot(x1 - x0, y1 - y0) / 2 + this.pz.cell * 1.3 };
   }
-  /** Rebuilds the big shared index buffer in the given back-to-front order. */
+  /** Rewrites the shared index buffer in the given back-to-front order, one slice per body. Costly: not during play. */
   compact(order: { id: number; pieces: number[] }[]) {
-    const gl = this.gl;
-    for (const t of this.tops) if (t.ibo) gl.deleteBuffer(t.ibo);
-    this.tops = []; this.live.clear();
-    this.base = order.map((g) => this.unit(g.id, g.pieces));
-    for (const u of this.base) this.live.set(u.key, u);
-    const { data, starts, mids } = this.indices(this.base);
-    this.base.forEach((u, i) => { u.start = starts[i]; u.count = starts[i + 1] - starts[i]; u.from = mids[i * 2]; u.len = mids[i * 2 + 1] - mids[i * 2]; });
+    const gl = this.gl, { index, range } = this.mesh;
+    let total = 0, k = 0;
+    for (const g of order) for (const p of g.pieces) total += range[p * 4 + 3] - range[p * 4];
+    const data = new Uint32Array(total);
+    this.seg = [];
+    for (const g of order) {
+      // a whole body at a time: all its shadows, then all faces, then all rims
+      const at = [k];
+      for (let part = 0; part < 3; part++) {
+        for (const p of g.pieces) { const s = range[p * 4 + part], e = range[p * 4 + part + 1]; data.set(index.subarray(s, e), k); k += e - s; }
+        at.push(k);
+      }
+      const seg = { base: true, a: at[0], b: at[1], c: at[2], d: at[3] };
+      for (const p of g.pieces) this.seg[p] = seg;
+    }
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.baseIbo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    this.reorder(order);
   }
-  /** Moves one body to the front (or replaces it) without touching the others. */
+  /** Applies a new order and new groups without touching any buffer. Groups may only have grown since `compact`. */
+  reorder(order: { id: number; pieces: number[] }[]) {
+    this.live.clear();
+    this.list = order.map((g) => { const u = this.unit(g.id, g.pieces); this.live.set(u.key, u); return u; });
+  }
+  /** Moves one body to the front. */
   bringUp(key: number, pieces: number[]) {
-    this.remove(key);
-    const gl = this.gl, u = this.unit(key, pieces);
-    const { data, mids } = this.indices([u]);
-    u.count = data.length; u.from = mids[0]; u.len = mids[1] - mids[0];
-    u.ibo = gl.createBuffer();
-    gl.bindVertexArray(this.vao);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, u.ibo);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-    this.tops.push(u); this.live.set(key, u);
+    this.list = this.list.filter((u) => u.key !== key);
+    const u = this.unit(key, pieces);
+    this.list.push(u); this.live.set(key, u);
   }
   remove(key: number) {
     const u = this.live.get(key);
     if (!u) return;
-    u.live = false; this.live.delete(key);
-    if (u.ibo) { this.gl.deleteBuffer(u.ibo); this.tops = this.tops.filter((t) => t !== u); }
+    this.live.delete(key); this.list = this.list.filter((o) => o !== u);
+    for (const p of u.pieces) this.seg[p] = undefined;
   }
-  get loose() { return this.tops.length; }
+  /** How many separate draws the current order needs beyond an ideal one. */
+  get loose() {
+    let n = 0, end = -1;
+    for (const u of this.list) { if (u.segs.length > 1) { n += u.segs.length; end = -1; continue; } const s = u.segs[0]; if (!s.base || s.a !== end) n++; end = s.base ? s.d : -1; }
+    return n;
+  }
 
   // ---- frame --------------------------------------------------------------
 
@@ -372,39 +374,45 @@ export class Renderer {
       return x + r > 0 && y + r > 0 && x - r < w && y - r < h;
     };
     gl.bindVertexArray(this.vao);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.baseIbo);
     let from = -1, to = -1;
-    const flush = () => { if (from >= 0) { gl.drawElements(gl.TRIANGLES, to - from, gl.UNSIGNED_INT, from * 4); this.drawn.calls++; } from = -1; };
-    for (const u of this.base) {
-      if (!u.live || u.key === skip || !seen(u)) { if (u.live) this.drawn.skipped++; flush(); continue; }
-      if (this.lifted(u)) { flush(); this.taps(u); }
-      if (from < 0) from = u.start;
-      to = u.start + u.count; this.drawn.units++;
+    const flush = () => { if (from >= 0) this.range(true, from, to); from = -1; };
+    for (const u of this.list) {
+      if (u.key === skip) { flush(); continue; }
+      if (!seen(u)) { this.drawn.skipped++; flush(); continue; }
+      const s = u.segs[0];
+      if (u.segs.length > 1 || !s.base || this.lifted(u)) { flush(); this.body(u); continue; }
+      if (from >= 0 && s.a !== to) flush();
+      if (from < 0) from = s.a;
+      to = s.d; this.drawn.units++;
     }
     flush();
-    for (const u of this.tops) {
-      if (u.key === skip || !seen(u)) { this.drawn.skipped++; continue; }
-      this.body(u);
-    }
+  }
+  private range(base: boolean, from: number, to: number) {
+    const gl = this.gl;
+    if (to <= from) return;
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, base ? this.baseIbo : this.pieceIbo);
+    gl.drawElements(gl.TRIANGLES, to - from, gl.UNSIGNED_INT, from * 4); this.drawn.calls++;
   }
   private lifted(u: Unit) { return this.data[u.pieces[0] * FLOATS + 4] > 0.02; }
   /** Soft shadow of a raised body: its silhouette stacked at points of a disc. */
   private taps(u: Unit) {
     const gl = this.gl, loc = this.progs.piece.u.u_tap, n = u.pieces.length > 120 ? 8 : 28;
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, u.ibo ?? this.baseIbo);
     for (let i = 0; i < n; i++) {
       const r = Math.sqrt((i + 0.5) / n), a = i * 2.39996;
       gl.uniform3f(loc, Math.cos(a) * r, Math.sin(a) * r, 0.42 / n);
-      gl.drawElements(gl.TRIANGLES, u.len, gl.UNSIGNED_INT, u.from * 4); this.drawn.calls++;
+      for (const s of u.segs) this.range(s.base, s.b, s.c);
     }
     gl.uniform3f(loc, 0, 0, 0);
   }
   private body(u: Unit) {
-    const gl = this.gl;
     if (this.lifted(u)) this.taps(u);
-    if (u.ibo) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, u.ibo); gl.drawElements(gl.TRIANGLES, u.count, gl.UNSIGNED_INT, 0); }
-    else { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.baseIbo); gl.drawElements(gl.TRIANGLES, u.count, gl.UNSIGNED_INT, u.start * 4); }
-    this.drawn.calls++; this.drawn.units++;
+    if (u.segs.length === 1) this.range(u.segs[0].base, u.segs[0].a, u.segs[0].d);
+    else {
+      for (const s of u.segs) this.range(s.base, s.a, s.b);
+      for (const s of u.segs) this.range(s.base, s.b, s.c);
+      for (const s of u.segs) this.range(s.base, s.c, s.d);
+    }
+    this.drawn.units++;
   }
 
   render(cam: Camera, look: Look, tray: { box: TrayBox; pieces: number[] } | null, held: number | null, loupe: { box: TrayBox; cam: Camera } | null) {

@@ -26,11 +26,14 @@ export class GameAudio {
   private bar = 0;
   private nextBar = 0;
   private musicOn = false;
+  private dead = false;
 
   /** Browsers only allow sound after a touch or key press. */
   unlock = () => {
-    if (!this.ctx) this.build();
-    if (this.ctx!.state !== 'running') void this.ctx!.resume();
+    // No sound device or no Web Audio must never stop the game.
+    if (this.dead) return;
+    try { if (!this.ctx) this.build(); } catch (e) { this.dead = true; this.ctx = null; console.warn('sound is off:', e); return; }
+    if (this.ctx!.state !== 'running') void this.ctx!.resume().catch(() => {});
   };
 
   private build() {
@@ -118,6 +121,6 @@ export class GameAudio {
     for (const [k, a, d] of [[1, 1, 0], [2, 0.22, 3], [3, 0.07, -4]] as const) { const o = c.createOscillator(), m = c.createGain(); o.frequency.value = hz * k; o.detune.value = d; m.gain.value = a; o.connect(m); m.connect(f); o.start(at); o.stop(at + len + 0.05); }
     f.connect(g); g.connect(this.music); g.connect(this.room);
   }
-  suspend(hidden: boolean) { if (this.ctx) void (hidden ? this.ctx.suspend() : this.ctx.resume()); }
+  suspend(hidden: boolean) { if (this.ctx) void (hidden ? this.ctx.suspend() : this.ctx.resume()).catch(() => {}); }
 }
 export const audio = new GameAudio();

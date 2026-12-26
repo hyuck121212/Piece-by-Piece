@@ -359,7 +359,7 @@ export class Play {
     this.view.render(this.cam, this.look(), this.trayDraw(), this.held?.g.id ?? null, this.loupe());
     this.onFrame(this.handle());
     if (busy) this.raf = requestAnimationFrame(this.tick);
-    else if (this.view.loose > 32) this.view.compact(this.order());
+    else if (!this.ptrs.size && this.view.loose > 60) this.view.compact(this.order());
   };
 
   private look(): Look {
@@ -658,7 +658,7 @@ export class Play {
     if (!this.settle(h.g, h.g.pieces)) {
       this.onEvent({ type: 'drop' });
       // joined bodies go under loose pieces so they never hide them
-      if (h.g.pieces.length > 1) this.view.compact(this.order());
+      if (h.g.pieces.length > 1) this.view.reorder(this.order());
     }
     this.onChange();
   }
@@ -692,7 +692,7 @@ export class Play {
       for (const id of active) this.flashAt[id] = now + contact;
       for (const i of res.joined) { const e = this.pz.edges[i]; this.flashAt[e.a] = this.flashAt[e.b] = now + contact; }
     }
-    this.view.compact(this.order());
+    this.view.reorder(this.order());
     this.stats.joins += Math.max(1, res.moved.length - (res.locked ? 1 : 0));
     this.selected = null; this.hintPair = null;
     this.onEvent({ type: 'join', joined: res.moved.length, size: res.group.pieces.length, progress: this.game.progress(), locked: res.locked });

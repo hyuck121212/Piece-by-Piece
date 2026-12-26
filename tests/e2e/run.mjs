@@ -185,6 +185,19 @@ const T = {
     if (!(await p.goto(URL_).then(() => p.evaluate(() => 'serviceWorker' in navigator)))) return; await p.evaluate(() => navigator.serviceWorker.ready); await p.evaluate(() => navigator.serviceWorker.controller || new Promise((r) => navigator.serviceWorker.addEventListener('controllerchange', r))); await p.evaluate(async () => { (await navigator.serviceWorker.ready).active.postMessage('warm'); }); await p.evaluate(async () => { for (let i = 0; i < 100 && !(await caches.match('./art/wave.webp')); i++) await new Promise((r) => setTimeout(r, 200)); });
     await c.setOffline(true); await p.reload(); await p.waitForSelector('.hero'); await p.click('[data-art=pitcher]'); await setup(p, 9, '없음'); assert.equal(await p.evaluate(() => __play.pz.pieces.length), 9); await c.setOffline(false);
   },
+  async 'sound-in-time'(p) {
+    await begin(p, { n: 16, art: 'wave', rot: '90°', options: { settings: { options: { start: 'table' }, volumes: { master: 1, effects: 1, music: 1, muted: false } } } });
+    await p.evaluate(() => { const A = __audio, an = A.ctx.createAnalyser(), d = new Float32Array(2048); A.out.connect(an); an.fftSize = 2048; window.peak = 0; window.bad = 0; setInterval(() => { an.getFloatTimeDomainData(d); for (const v of d) { peak = Math.max(peak, Math.abs(v)); if (!Number.isFinite(v)) bad++; } }, 20); });
+    // when a joined piece visibly arrives, and when its click leaves the speaker
+    await p.evaluate(() => { window.gaps = []; const P = __play, A = __audio, orig = P.onEvent; P.onEvent = (e) => {
+      const n = A.log.length; orig(e); const s = A.log.slice(n).find((x) => x.name === 'join'); if (e.type !== 'join' || !s) return;
+      const o = A.ctx.getOutputTimestamp(), heard = o.performanceTime + (s.at - o.contextTime) * 1000, ids = P.pz.pieces.map((q) => q.id), goal = ids.map((i) => { const g = P.game.group(i); return [g.x, g.y]; }), from = performance.now();
+      const f = (now) => { const off = Math.max(...ids.map((i) => Math.hypot(P.vis[i * 5 + 2] - goal[i][0], P.vis[i * 5 + 3] - goal[i][1]) * P.cam.zoom)); if (off < 0.6 || now - from > 400) gaps.push(heard - now); else requestAnimationFrame(f); }; requestAnimationFrame(f); }; });
+    await solveMouse(p, 90); await p.waitForFunction(() => !!document.querySelector('.result')); await p.waitForTimeout(1500);
+    const r = await p.evaluate(() => ({ gaps, peak, bad, names: [...new Set(__audio.log.map((x) => x.name))], lag: [__audio.ctx.baseLatency, __audio.ctx.outputLatency] })), g = [...r.gaps].sort((a, b) => a - b);
+    console.log(`      sound minus arrival on screen: median ${g[g.length >> 1].toFixed(0)} ms, range ${g[0].toFixed(0)}..${g.at(-1).toFixed(0)} ms over ${g.length} joins; loudest sample ${r.peak.toFixed(2)}; heard: ${r.names.join(' ')}; device delay ${r.lag.map((x) => (x * 1000).toFixed(0)).join('+')} ms`);
+    assert(g.length >= 8 && Math.abs(g[g.length >> 1]) < 45, 'in time'); assert(r.peak > 0.05 && r.peak < 1 && !r.bad, 'level'); for (const n of ['pick', 'rotate', 'join', 'complete']) assert(r.names.includes(n), n);
+  },
   async 'landscape-phone'(p) { await begin(p, { n: 25, art: 'lion', rot: '90°', options: { settings: { options: { start: 'tray' } } } }); await p.screenshot({ path: '.tooling/shots/e2e-land.png' }); assert.equal(await p.evaluate(() => { const r = document.querySelector('.tools').getBoundingClientRect(); return r.bottom <= innerHeight && r.left >= 0 && r.top >= 0; }), true); },
   async 'tablet'(p) { await begin(p, { n: 100, art: 'harvesters', options: { settings: { options: { start: 'tray' } } } }); await p.screenshot({ path: '.tooling/shots/e2e-tablet.png' }); await p.setViewportSize({ width: 1080, height: 810 }); await p.waitForTimeout(400); await p.screenshot({ path: '.tooling/shots/e2e-tablet-land.png' }); },
 };

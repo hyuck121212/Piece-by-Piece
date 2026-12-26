@@ -126,7 +126,7 @@ export function PlayScreen({ game, pic, onLeave, onAgain, toast }: { game: Saved
         if (dead) { bmp.close(); return; }
         const fresh = session.untouched(game);
         p = new Play(canvas.current!, unpackPuzzle(game.puzzle), bmp, optionsOf(game, st), { board: game.board, stats: game.stats, cam: undefined });
-        play.current = p; (window as unknown as { __play: Play }).__play = p;
+        play.current = p; Object.assign(window, { __play: p, __audio: audio }); // for the tests and the demo recorder
         p.trayOpen = game.trayOpen; p.onEvent = onEvent; p.onChange = () => { save(); bump((n) => n + 1); };
         p.onFrame = (h) => {
           root.current?.classList.toggle('holding', p!.holding);
