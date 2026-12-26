@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Piece by Piece</string>
+    <string name="title_activity_main">Piece by Piece</string>
+    <string name="package_name">io.github.hyuck121212.piecebypiece</string>
+    <string name="custom_url_scheme">io.github.hyuck121212.piecebypiece</string>
+</resources>

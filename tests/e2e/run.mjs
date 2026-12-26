@@ -159,7 +159,7 @@ const T = {
     const a = await p.evaluate(() => __play.view.audit()); assert.deepEqual([a.width, a.missing, a.twice, a.differing, a.mae], [4096, 0, 0, 0, 0]); assert(Math.abs(a.ssim - 1) < 1e-9);
   },
   async 'crop-and-transparent'(p) {
-    await p.goto(URL_); await p.setInputFiles('[data-testid=file]', FIX + 'alpha.png'); await p.getByRole('radio', { name: '잘라서 쓰기' }).click(); await p.getByRole('radio', { name: '1:1' }).click(); await p.getByRole('button', { name: '오른쪽으로 돌리기' }).click(); await p.screenshot({ path: '.tooling/shots/e2e-crop.png' }); await p.getByRole('radio', { name: '원본 그대로' }).click(); await p.getByRole('button', { name: '왼쪽으로 돌리기' }).click(); await p.getByRole('button', { name: '다음', exact: true }).click(); await setup(p, 25, '없음');
+    await p.goto(URL_); await p.setInputFiles('[data-testid=file]', FIX + 'alpha.png'); await p.getByRole('radio', { name: '잘라서 쓰기' }).click(); await p.getByRole('radio', { name: '1:1' }).click(); await p.getByRole('button', { name: '오른쪽으로 돌리기' }).click(); await p.screenshot({ path: '.tooling/shots/e2e-crop.png' }); { const r = await p.evaluate(() => { const b = document.querySelector('.crop').getBoundingClientRect(); return b.width / b.height; }); assert(Math.abs(r - 1) < 0.01, `1:1 frame after turning is ${r}`); } await p.getByRole('radio', { name: '원본 그대로' }).click(); await p.getByRole('button', { name: '왼쪽으로 돌리기' }).click(); await p.getByRole('button', { name: '다음', exact: true }).click(); await setup(p, 25, '없음');
     const a = await p.evaluate(() => __play.view.audit()); assert.deepEqual([a.width, a.height, a.missing, a.twice, a.differing], [900, 700, 0, 0, 0]); await p.screenshot({ path: '.tooling/shots/e2e-alpha.png' });
   },
   async 'share-file-and-link'(p, c) {

@@ -17,5 +17,9 @@ if (process.argv.includes('--android')) for (const [d, s] of [['mdpi', 48], ['hd
   const dir = `android/app/src/main/res/mipmap-${d}/`;
   jobs.push([tile(14, 0.86), s, dir + 'ic_launcher.png'], [tile(32, 0.7), s, dir + 'ic_launcher_round.png'], [fg(0.5), Math.round(s * 2.25), dir + 'ic_launcher_foreground.png']);
 }
+if (process.argv.includes('--ios')) {
+  const dir = 'ios/App/App/Assets.xcassets/';
+  jobs.push([tile(0, 0.78), 1024, dir + 'AppIcon.appiconset/AppIcon-512@2x.png'], ...['', '-1', '-2'].map((n) => [tile(0, 0.2), 1366, `${dir}Splash.imageset/splash-2732x2732${n}.png`]));
+}
 for (const j of jobs) await png(...j);
 await b.close(); console.log(jobs.length, 'icons');

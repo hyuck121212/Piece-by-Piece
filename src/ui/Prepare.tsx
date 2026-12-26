@@ -21,7 +21,12 @@ export function Edit({ pic, bmp, onNext, onOther, onError }: { pic: Picture; bmp
     c.width = Math.round(W * k); c.height = Math.round(H * k);
     g.imageSmoothingQuality = 'high'; g.translate(c.width / 2, c.height / 2); g.rotate((turns * Math.PI) / 2); g.drawImage(bmp, (-bmp.width * k) / 2, (-bmp.height * k) / 2, bmp.width * k, bmp.height * k);
   }, [bmp, turns, W, H]);
-  const fitRatio = (r: number) => { setRatio(r); if (!r) return; const R = (r * H) / W, w = R >= 1 ? 0.9 : 0.9 * R, h = R >= 1 ? 0.9 / R : 0.9; setBox({ x: (1 - w) / 2, y: (1 - h) / 2, w, h }); };
+  const fitRatio = (r: number, w0 = W, h0 = H) => { setRatio(r); if (!r) return; const R = (r * h0) / w0, w = R >= 1 ? 0.9 : 0.9 * R, h = R >= 1 ? 0.9 / R : 0.9; setBox({ x: (1 - w) / 2, y: (1 - h) / 2, w, h }); };
+  /** The crop frame turns with the picture; a fixed ratio keeps its shape. */
+  const turn = (d: 1 | -1) => {
+    setTurns((x) => (x + 4 + d) % 4);
+    if (ratio) fitRatio(ratio, H, W); else setBox((b) => (d > 0 ? { x: 1 - b.y - b.h, y: b.x, w: b.h, h: b.w } : { x: b.y, y: 1 - b.x - b.w, w: b.h, h: b.w }));
+  };
   const drag = (e: React.PointerEvent, how: string) => {
     e.preventDefault(); e.stopPropagation();
     const r = wrap.current!.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, b = box, el = e.currentTarget as HTMLElement, min = 0.08, R = (ratio * H) / W;
@@ -50,8 +55,8 @@ export function Edit({ pic, bmp, onNext, onOther, onError }: { pic: Picture; bmp
     <div className="panel"><h1>{t('editTitle')}</h1>
       <p className="info"><b>{pic.name}</b><span>{outW} × {outH} · {extOf(pic.blob).toUpperCase()} · {bytes(pic.blob.size)}</span></p>
       <Seg label={t('editTitle')} value={crop ? 1 : 0} list={[[0, t('whole')], [1, t('crop')]]} onChange={(v) => setCrop(v === 1)} />
-      {crop && <Seg label={t('crop')} value={ratio} list={RATIOS.map(([n, r]) => [r, n === 'free' ? t('ratioFree') : n])} onChange={fitRatio} />}
-      <div className="row"><Btn icon="rotL" onClick={() => setTurns((x) => (x + 3) % 4)}>{t('turnL')}</Btn><Btn icon="rotR" onClick={() => setTurns((x) => (x + 1) % 4)}>{t('turnR')}</Btn></div>
+      {crop && <Seg label={t('crop')} value={ratio} list={RATIOS.map(([n, r]) => [r, n === 'free' ? t('ratioFree') : n])} onChange={(r) => fitRatio(r)} />}
+      <div className="row"><Btn icon="rotL" onClick={() => turn(-1)}>{t('turnL')}</Btn><Btn icon="rotR" onClick={() => turn(1)}>{t('turnR')}</Btn></div>
       <div className="row end sticky"><Btn icon="photo" onClick={onOther}>{t('otherPhoto')}</Btn><Btn kind="main" className="big" disabled={busy} onClick={go}>{t('next')}</Btn></div></div>
   </main>;
 }

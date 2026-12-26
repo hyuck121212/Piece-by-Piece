@@ -12,3 +12,4 @@ android/app/src/main/assets/public/
 .env*
 test-results/
 .DS_Store
+keystore.properties
