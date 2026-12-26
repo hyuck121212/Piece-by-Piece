@@ -20,7 +20,7 @@ export interface Look {
 export interface Audit extends ImageDiff { width: number; height: number; missing: number; twice: number }
 
 /** Something drawn as one body: a group, or a loose piece. */
-interface Unit { key: number; pieces: number[]; start: number; count: number; ibo: WebGLBuffer | null; cx: number; cy: number; rad: number; live: boolean }
+interface Unit { key: number; pieces: number[]; start: number; count: number; /** body part inside the range */ from: number; len: number; ibo: WebGLBuffer | null; cx: number; cy: number; rad: number; live: boolean }
 
 const PIECE_VS = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
@@ -29,8 +29,9 @@ uniform sampler2D u_pieces; uniform sampler2D u_edges;
 uniform vec4 u_view;   // world -> clip: scale.xy, offset.xy
 uniform vec4 u_css;    // css px -> clip
 uniform vec2 u_size;   // board size
-uniform float u_cell, u_relief, u_shadow; uniform vec3 u_accent; uniform float u_px; // world units per css px
-out vec2 v_uv; out vec4 v_col; flat out float v_tex; flat out float v_a;
+uniform float u_cell, u_relief, u_shadow; uniform vec3 u_accent; uniform vec3 u_tap; uniform float u_px; // world units per css px
+uniform vec4 u_vp;   // viewport in device px: origin, size
+out vec4 v_col; flat out float v_tex; flat out float v_a; flat out vec4 v_map; flat out vec2 v_off;
 void main(){
   int id=int(a_id.x);
   vec4 t=texelFetch(u_pieces,ivec2(0,id),0), s=texelFetch(u_pieces,ivec2(1,id),0), m=texelFetch(u_pieces,ivec2(2,id),0);
@@ -38,21 +39,30 @@ void main(){
   float lift=s.x, glow=s.y, flash=s.z, screen=m.x, scale=length(t.xy);
   float joined=texelFetch(u_edges,ivec2(int(a_id.y)&255,int(a_id.y)>>8),0).r;
   vec2 n=a_n*(127./63.), p=a_pos;
-  float unit=min(u_cell,mix(u_cell,64.*u_px,.35));
+  float unit=screen>.5?u_cell:min(u_cell,150.*u_px); // effects stay modest on very large pieces
   float rim=min(u_cell*.034,3.2*u_px/ max(.35,screen>.5?scale*u_px*1.:1.));
   if(screen>.5) rim=u_cell*.034;
-  float soft=u_cell*(.05+.10*lift);
   vec2 rot=t.xy/max(scale,1e-9);
   int role=int(a_role+.5);
   if(role==2) p-=n*rim;
-  if(role==3) p-=n*u_cell*.05;
-  if(role==4) p+=n*(soft+glow*u_cell*.04);
+  if(role>2) n/=max(1.,length(n)); // no spikes at sharp corners
+  if(role==4) p+=n*unit*(.05+glow*.05);
   vec2 w=vec2(t.x*p.x-t.y*p.y,t.y*p.x+t.x*p.y)+t.zw;
-  if(role>=3) w+=vec2(.018+.05*lift,.03+.10*lift)*u_cell*scale*(1.-glow);
-  else w+=vec2(-.012,-.028)*lift*u_cell*scale;
+  vec2 raise=vec2(-.012,-.03)*lift*unit*scale;
+  if(u_tap.z>0.) w+=(vec2(.03,.085)+u_tap.xy*.085)*lift*unit*scale;
+  else if(role>=3) w+=vec2(.018,.03)*unit*scale*(1.-glow);
+  else w+=raise;
   gl_Position=vec4(screen>.5? w*u_css.xy+u_css.zw : w*u_view.xy+u_view.zw,0.,1.);
-  v_uv=a_pos/u_size; v_a=s.w; v_tex=0.; v_col=vec4(0.);
-  if(role==0){ v_tex=1.; v_col=vec4(vec3(flash*.22),0.); }
+  // Picture coordinates follow from the pixel position itself (inverse transform),
+  // not from interpolation: thin triangles then cannot shift the picture.
+  vec4 view=screen>.5?u_css:u_view;
+  vec2 k=2./(u_vp.zw*view.xy), c0=(-2.*u_vp.xy/u_vp.zw-1.-view.zw)/view.xy-t.zw-raise;
+  vec2 ia=t.xy/(scale*scale);
+  v_map=vec4(ia.x*k.x,ia.y*k.y,-ia.y*k.x,ia.x*k.y)/u_size.xxyy;
+  v_off=vec2(ia.x*c0.x+ia.y*c0.y,-ia.y*c0.x+ia.x*c0.y)/u_size;
+  v_a=s.w; v_tex=0.; v_col=vec4(0.);
+  if(u_tap.z>0.) v_col=vec4(0.,0.,0.,u_tap.z*u_shadow);
+  else if(role==0){ v_tex=1.; v_col=vec4(vec3(flash*.22),0.); }
   else if(role<3){
     vec2 rn=vec2(rot.x*n.x-rot.y*n.y,rot.y*n.x+rot.x*n.y);
     float l=dot(normalize(rn+vec2(1e-6)),vec2(-.55,-.835));
@@ -62,18 +72,18 @@ void main(){
     v_col=(hi+lo*(1.-hi.a))*k*e;
     v_col=mix(v_col,vec4(1.)*e,joined*flash*.75);
   } else {
-    float a=role==3?1.:0.;
-    float base=u_shadow*(.40+.05*lift)*u_relief;
+    float a=role==4?0.:1.; if(role==5) joined=0.;
+    float base=u_shadow*.40*u_relief*(1.-lift);
     v_col=mix(vec4(0.,0.,0.,base),vec4(u_accent,1.)*.95,glow)*a*(1.-joined);
   }
 }`;
 const PIECE_FS = `#version 300 es
-precision mediump float; precision highp sampler2D;
-in highp vec2 v_uv; in vec4 v_col; flat in float v_tex; flat in float v_a;
+precision highp float; precision highp sampler2D;
+flat in vec4 v_map; flat in vec2 v_off; in vec4 v_col; flat in float v_tex; flat in float v_a;
 uniform sampler2D u_img; uniform vec4 u_back; out vec4 o;
 void main(){
   vec4 c=v_col;
-  if(v_tex>.5){ vec4 t=texture(u_img,v_uv); t+=u_back*(1.-t.a); c=vec4(t.rgb+v_col.rgb*t.a*(1.-t.rgb),t.a); }
+  if(v_tex>.5){ vec2 g=gl_FragCoord.xy; vec4 t=texture(u_img,vec2(dot(v_map.xy,g),dot(v_map.zw,g))+v_off); t+=u_back*(1.-t.a); c=vec4(t.rgb+v_col.rgb*t.a*(1.-t.rgb),t.a); }
   o=c*v_a;
 }`;
 const QUAD_VS = `#version 300 es
@@ -112,8 +122,8 @@ void main(){
   o=vec4(col*a*.96,a*.96+s);
 }`;
 const AUDIT_FS = `#version 300 es
-precision highp float; in highp vec2 v_uv; in vec4 v_col; flat in float v_tex; flat in float v_a; uniform sampler2D u_img; uniform float u_count; out vec4 o;
-void main(){ if(v_tex<.5) discard; o=u_count>.5?vec4(1./255.):texture(u_img,v_uv); }`;
+precision highp float; precision highp sampler2D; flat in vec4 v_map; flat in vec2 v_off; in vec4 v_col; flat in float v_tex; flat in float v_a; uniform sampler2D u_img; uniform float u_count; out vec4 o;
+void main(){ if(v_tex<.5) discard; o=u_count>.5?vec4(1./255.):texture(u_img,vec2(dot(v_map.xy,gl_FragCoord.xy),dot(v_map.zw,gl_FragCoord.xy))+v_off); }`;
 
 const FLOATS = 12;
 
@@ -246,8 +256,8 @@ export class Renderer {
 
   // ---- draw order ---------------------------------------------------------
 
-  private indices(units: { pieces: number[] }[]): { data: Uint32Array; starts: number[] } {
-    const { index, range } = this.mesh;
+  private indices(units: { pieces: number[] }[]): { data: Uint32Array; starts: number[]; mids: number[] } {
+    const { index, range } = this.mesh, mids: number[] = [];
     let total = 0;
     for (const u of units) for (const p of u.pieces) total += range[p * 4 + 3] - range[p * 4];
     const data = new Uint32Array(total), starts: number[] = [];
@@ -255,13 +265,13 @@ export class Renderer {
     for (const u of units) {
       starts.push(k);
       // a whole body at a time: all its shadows, then all faces, then all rims
-      for (let part = 0; part < 3; part++) for (const p of u.pieces) {
-        const s = range[p * 4 + part], e = range[p * 4 + part + 1];
-        data.set(index.subarray(s, e), k); k += e - s;
+      for (let part = 0; part < 3; part++) {
+        if (part) mids.push(k);
+        for (const p of u.pieces) { const s = range[p * 4 + part], e = range[p * 4 + part + 1]; data.set(index.subarray(s, e), k); k += e - s; }
       }
     }
     starts.push(k);
-    return { data, starts };
+    return { data, starts, mids };
   }
   private unit(key: number, pieces: number[]): Unit {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -269,7 +279,7 @@ export class Renderer {
       const p = this.pz.pieces[id];
       x0 = Math.min(x0, p.cx); x1 = Math.max(x1, p.cx); y0 = Math.min(y0, p.cy); y1 = Math.max(y1, p.cy);
     }
-    return { key, pieces: [...pieces], start: 0, count: 0, ibo: null, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, rad: Math.hypot(x1 - x0, y1 - y0) / 2 + this.pz.cell * 1.3, live: true };
+    return { key, pieces: [...pieces], start: 0, count: 0, from: 0, len: 0, ibo: null, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, rad: Math.hypot(x1 - x0, y1 - y0) / 2 + this.pz.cell * 1.3, live: true };
   }
   /** Rebuilds the big shared index buffer in the given back-to-front order. */
   compact(order: { id: number; pieces: number[] }[]) {
@@ -278,8 +288,8 @@ export class Renderer {
     this.tops = []; this.live.clear();
     this.base = order.map((g) => this.unit(g.id, g.pieces));
     for (const u of this.base) this.live.set(u.key, u);
-    const { data, starts } = this.indices(this.base);
-    this.base.forEach((u, i) => { u.start = starts[i]; u.count = starts[i + 1] - starts[i]; });
+    const { data, starts, mids } = this.indices(this.base);
+    this.base.forEach((u, i) => { u.start = starts[i]; u.count = starts[i + 1] - starts[i]; u.from = mids[i * 2]; u.len = mids[i * 2 + 1] - mids[i * 2]; });
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.baseIbo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
@@ -288,8 +298,8 @@ export class Renderer {
   bringUp(key: number, pieces: number[]) {
     this.remove(key);
     const gl = this.gl, u = this.unit(key, pieces);
-    const { data } = this.indices([u]);
-    u.count = data.length;
+    const { data, mids } = this.indices([u]);
+    u.count = data.length; u.from = mids[0]; u.len = mids[1] - mids[0];
     u.ibo = gl.createBuffer();
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, u.ibo);
@@ -325,11 +335,12 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tex);
   }
 
-  private pieceUniforms(cam: Camera, look: Look, w: number, h: number) {
+  private pieceUniforms(cam: Camera, look: Look, w: number, h: number, vp: [number, number, number, number]) {
     const gl = this.gl, { p, u } = this.progs.piece;
     gl.useProgram(p);
     gl.uniform4f(u.u_view, (2 * cam.zoom) / w, (-2 * cam.zoom) / h, (2 * cam.x) / w - 1, 1 - (2 * cam.y) / h);
     gl.uniform4f(u.u_css, 2 / w, -2 / h, -1, 1);
+    gl.uniform4f(u.u_vp, ...vp);
     gl.uniform2f(u.u_size, this.pz.w, this.pz.h);
     gl.uniform1f(u.u_cell, this.pz.cell);
     gl.uniform1f(u.u_relief, look.relief);
@@ -366,6 +377,7 @@ export class Renderer {
     const flush = () => { if (from >= 0) { gl.drawElements(gl.TRIANGLES, to - from, gl.UNSIGNED_INT, from * 4); this.drawn.calls++; } from = -1; };
     for (const u of this.base) {
       if (!u.live || u.key === skip || !seen(u)) { if (u.live) this.drawn.skipped++; flush(); continue; }
+      if (this.lifted(u)) { flush(); this.taps(u); }
       if (from < 0) from = u.start;
       to = u.start + u.count; this.drawn.units++;
     }
@@ -375,8 +387,21 @@ export class Renderer {
       this.body(u);
     }
   }
+  private lifted(u: Unit) { return this.data[u.pieces[0] * FLOATS + 4] > 0.02; }
+  /** Soft shadow of a raised body: its silhouette stacked at points of a disc. */
+  private taps(u: Unit) {
+    const gl = this.gl, loc = this.progs.piece.u.u_tap, n = u.pieces.length > 120 ? 8 : 28;
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, u.ibo ?? this.baseIbo);
+    for (let i = 0; i < n; i++) {
+      const r = Math.sqrt((i + 0.5) / n), a = i * 2.39996;
+      gl.uniform3f(loc, Math.cos(a) * r, Math.sin(a) * r, 0.42 / n);
+      gl.drawElements(gl.TRIANGLES, u.len, gl.UNSIGNED_INT, u.from * 4); this.drawn.calls++;
+    }
+    gl.uniform3f(loc, 0, 0, 0);
+  }
   private body(u: Unit) {
     const gl = this.gl;
+    if (this.lifted(u)) this.taps(u);
     if (u.ibo) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, u.ibo); gl.drawElements(gl.TRIANGLES, u.count, gl.UNSIGNED_INT, 0); }
     else { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.baseIbo); gl.drawElements(gl.TRIANGLES, u.count, gl.UNSIGNED_INT, u.start * 4); }
     this.drawn.calls++; this.drawn.units++;
@@ -390,7 +415,7 @@ export class Renderer {
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     this.sendTables();
     this.tableQuad(cam, look, W, H, 0, this.canvas.height);
-    this.pieceUniforms(cam, look, W, H);
+    this.pieceUniforms(cam, look, W, H, [0, 0, this.canvas.width, this.canvas.height]);
     this.bodies(cam, W, H, held);
     if (tray) {
       const { p, u } = this.progs.panel;
@@ -414,7 +439,7 @@ export class Renderer {
       const b = loupe.box, x = Math.round(b.x * D), y = Math.round((H - b.y - b.h) * D), w = Math.round(b.w * D), hh = Math.round(b.h * D);
       gl.enable(gl.SCISSOR_TEST); gl.scissor(x, y, w, hh); gl.viewport(x, y, w, hh);
       this.tableQuad(loupe.cam, look, b.w, b.h, x, y + hh);
-      this.pieceUniforms(loupe.cam, look, b.w, b.h);
+      this.pieceUniforms(loupe.cam, look, b.w, b.h, [x, y, w, hh]);
       this.bodies(loupe.cam, b.w, b.h, held);
       if (h) this.body(h);
       gl.disable(gl.SCISSOR_TEST);
@@ -439,7 +464,7 @@ export class Renderer {
     gl.viewport(0, 0, W, H);
     const { p, u } = this.progs.audit;
     gl.useProgram(p); gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.pieceIbo);
-    gl.uniform4f(u.u_view, 2 / this.pz.w, 2 / this.pz.h, -1, -1); gl.uniform4f(u.u_css, 0, 0, 0, 0);
+    gl.uniform4f(u.u_view, 2 / this.pz.w, 2 / this.pz.h, -1, -1); gl.uniform4f(u.u_css, 1, 1, 0, 0); gl.uniform4f(u.u_vp, 0, 0, W, H);
     gl.uniform2f(u.u_size, this.pz.w, this.pz.h); gl.uniform1f(u.u_cell, this.pz.cell); gl.uniform1f(u.u_px, 1);
     this.filter(false);
     const read = (count: number) => {

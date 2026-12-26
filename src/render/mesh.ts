@@ -2,7 +2,7 @@ import earcut from 'earcut';
 import { outline, type Puzzle } from '../core/puzzle.ts';
 
 /** Vertex roles, decoded in the shader. */
-const BODY = 0, RIM_OUT = 1, RIM_IN = 2, SHADE_IN = 3, SHADE_OUT = 4;
+const BODY = 0, RIM_OUT = 1, RIM_IN = 2, SHADE_IN = 3, SHADE_OUT = 4, SHADE_FILL = 5;
 export const STRIDE = 16;
 
 export interface Mesh {
@@ -24,8 +24,8 @@ export function buildMesh(pz: Puzzle): Mesh {
   const outlines = pz.pieces.map((p) => new Float32Array(outline(pz, p.id)));
   let points = 0;
   for (const o of outlines) points += o.length / 2;
-  // body: 1 vertex per point; the two strips: 4 per outline segment-end pair (edges carry their own id)
-  const verts = new ArrayBuffer(points * 9 * STRIDE);
+  // body: 1 vertex per point; the two strips: at most 4 each
+  const verts = new ArrayBuffer(points * 10 * STRIDE);
   const f = new Float32Array(verts), i8 = new Int8Array(verts), u8 = new Uint8Array(verts), u16 = new Uint16Array(verts);
   const idx: number[] = [];
   const index: Uint32Array[] = [];
@@ -76,10 +76,13 @@ export function buildMesh(pz: Puzzle): Mesh {
     };
     range[p.id * 4] = at;
     strip(SHADE_OUT, SHADE_IN);
+    const cut = earcut(o as unknown as number[]), low = v;
+    for (let i = 0; i < m; i++) put(o[i * 2], o[i * 2 + 1], 0, 0, SHADE_FILL, p.id, 0);
+    for (const t of cut) idx.push(low + t);
     range[p.id * 4 + 1] = at + idx.length;
     const base = v;
     for (let i = 0; i < m; i++) put(o[i * 2], o[i * 2 + 1], 0, 0, BODY, p.id, 0);
-    for (const t of earcut(o as unknown as number[])) idx.push(base + t);
+    for (const t of cut) idx.push(base + t);
     range[p.id * 4 + 2] = at + idx.length;
     strip(RIM_OUT, RIM_IN);
     range[p.id * 4 + 3] = at + idx.length;

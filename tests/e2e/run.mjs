@@ -1,0 +1,203 @@
+// End-to-end checks against a running build. Independent scenarios run side by side.
+// usage: node tests/e2e/run.mjs [name-filter …]   (URL=http://… to test another address)
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
+import { devices } from 'playwright';
+import { launch } from '../../scripts/chrome.mjs';
+
+const URL_ = process.env.URL ?? 'http://localhost:4173/', FIX = process.env.FIXTURES ?? '.tooling/fixtures/';
+const DESK = { viewport: { width: 1360, height: 820 }, locale: 'ko-KR', acceptDownloads: true }, PHONE = { ...devices['Pixel 7'], locale: 'ko-KR' }, LAND = { ...devices['Pixel 7 landscape'], locale: 'ko-KR' }, TAB = { ...devices['iPad (gen 7)'], defaultBrowserType: undefined, locale: 'ko-KR' };
+const sha = (b) => createHash('sha256').update(b).digest('hex');
+
+/** Starts a game from a bundled picture through the real screens. */
+async function begin(p, { art = 'balloons', n = 9, rot = '없음', options = {} } = {}) {
+  await p.goto(URL_); await p.evaluate((o) => { const k = 'pbp:settings', s = JSON.parse(localStorage.getItem(k) ?? '{}'); localStorage.setItem(k, JSON.stringify({ ...s, ...o })); }, options.settings ?? {});
+  await p.reload(); await p.click(`[data-art=${art}]`); await setup(p, n, rot);
+}
+async function setup(p, n, rot) {
+  await p.getByLabel('직접').fill(String(n)); await p.getByRole('radio', { name: rot, exact: true }).click(); await p.getByRole('button', { name: '퍼즐 시작' }).click(); await ready(p);
+}
+async function ready(p) { await p.waitForFunction(() => window.__play && !document.querySelector('.veil')); await p.waitForFunction(() => { const s = __play.game.state(); return s.groups.length === 1 || s.groups.some((g) => g.x || g.y || g.tray); }); await p.waitForTimeout(1700); }
+
+/** Next useful drag in screen pixels, computed from the live board. */
+const plan = (p) => p.evaluate(() => {
+  const P = window.__play, g = P.game, pz = g.pz, S = (w) => [w[0] * P.cam.zoom + P.cam.x, w[1] * P.cam.zoom + P.cam.y];
+  const area = P.area(), inside = ([x, y]) => x > area.x + 8 && y > area.y + 8 && x < area.x + area.w - 8 && y < area.y + area.h - 8;
+  if (g.groups.size === 1) return null;
+  const list = [];
+  for (const a of g.groups.values()) if (!a.locked && a.pieces.length === 1) {
+    const id = a.pieces[0], q = pz.pieces[id];
+    const n = q.loop.map((s) => pz.edges[Math.abs(s) - 1]).filter((e) => e.b >= 0).map((e) => (e.a === id ? e.b : e.a)).map((o) => g.group(o)).find((k) => k.locked || k.pieces.length > 1);
+    const to = n ? g.map(n, q.cx, q.cy) : [q.cx, q.cy];
+    let from; if (a.tray) { const i = P.trayItems().indexOf(id); from = P.slot(i); } else from = S(g.map(a, q.cx, q.cy));
+    list.push({ id, from, to: S(to), r: a.r, want: n ? n.r : 0, tray: a.tray, ok: (a.tray ? from[0] < innerWidth - 12 && P.trayHit(...from) === id : inside(from) && P.hit(...from) === id) && inside(S(to)) });
+  }
+  return list.find((x) => x.ok) ?? { stuck: list.length };
+});
+const left = (p) => p.evaluate(() => __play.game.groups.size);
+
+async function solveMouse(p, turn) {
+  for (let i = 0; i < 400; i++) {
+    const s = await plan(p); if (!s) return; assert(!s.stuck, `no reachable piece, ${s.stuck} left`);
+    const before = await left(p);
+    await p.mouse.move(...s.from); await p.mouse.down(); await p.mouse.move((s.from[0] + s.to[0]) / 2, (s.from[1] + s.to[1]) / 2, { steps: 2 });
+    if (turn) for (let d = ((s.want - s.r) % 360 + 360) % 360; d >= turn / 2 && 360 - d >= turn / 2; d -= turn) await p.keyboard.press('e');
+    // step beside the grip point: rotation turned the piece around the pointer
+    await p.mouse.move(s.to[0] + 2, s.to[1] - 2, { steps: 3 }); await p.mouse.up(); await p.waitForTimeout(110);
+    assert((await left(p)) < before || i < 1, `piece ${s.id} did not connect`);
+  }
+}
+async function finger(p) {
+  const c = await p.context().newCDPSession(p), send = (type, pts) => c.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+  return { down: (...q) => send('touchStart', q), move: (...q) => send('touchMove', q), up: (...q) => send('touchEnd', q) };
+}
+
+const T = {
+  async 'mouse-solve-quarter-turns'(p) {
+    await begin(p, { n: 12, rot: '90°', art: 'wave' });
+    await solveMouse(p, 90);
+    await p.waitForSelector('.result', { timeout: 8000 });
+    assert.equal(await p.locator('.result h1').innerText(), '완성!');
+    await p.getByRole('button', { name: '원본과 비교' }).click(); await p.waitForFunction(() => /차이: \d/.test(document.querySelector('[data-testid=audit]')?.textContent ?? ''));
+    assert.match(await p.locator('[data-testid=audit]').innerText(), /차이: 0 · 빈틈 0 · 겹침 0/);
+    await p.screenshot({ path: '.tooling/shots/e2e-compare.png' });
+    const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: '그림 저장' }).click()]);
+    assert.equal(sha(await readFile(await d.path())), sha(await readFile('public/art/wave.webp')), 'download is the original file');
+    await p.getByRole('button', { name: '홈' }).click(); await p.goto(URL_ + '#/library'); await p.waitForSelector('.frames figure'); await p.goto(URL_ + '#/records'); await p.waitForSelector('.medals li.got');
+  },
+  async 'mouse-solve-64'(p) { await begin(p, { n: 64, art: 'harvesters' }); await solveMouse(p, 0); await p.waitForSelector('.result', { timeout: 8000 }); const s = await p.evaluate(() => __play.stats); assert(s.moves >= 40 && s.joins >= 63, JSON.stringify(s)); },
+  async 'free-rotation'(p) {
+    await begin(p, { n: 9, rot: '자유' });
+    for (let i = 0; i < 40; i++) {
+      const s = await plan(p); if (!s) break; assert(!s.stuck);
+      await p.mouse.move(...s.from); await p.mouse.down(); await p.mouse.move(s.to[0] + 9, s.to[1] + 9, { steps: 3 });
+      const d = ((s.want - s.r) % 360 + 540) % 360 - 180; for (let k = Math.round(Math.abs(d) / 7.5); k > 0; k--) await p.mouse.wheel(0, d > 0 ? 100 : -100);
+      await p.mouse.move(...s.to, { steps: 2 }); await p.mouse.up(); await p.waitForTimeout(110);
+    }
+    assert.equal(await left(p), 1);
+  },
+  async 'turn-handle'(p) {
+    await begin(p, { n: 9, rot: '45°' }); const s = await plan(p); await p.mouse.click(...s.from); await p.waitForTimeout(500);
+    const h = await p.locator('.handle button').boundingBox(), r0 = await p.evaluate((i) => __play.game.group(i).r, s.id); assert(h, 'handle visible');
+    const x = h.x + h.width / 2, y = h.y + h.height / 2, dx = x - s.from[0], dy = y - s.from[1]; await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(s.from[0] - dy, s.from[1] + dx, { steps: 8 }); await p.mouse.up();
+    const r1 = await p.evaluate((i) => __play.game.group(i).r, s.id); assert.equal((r1 - r0 + 360) % 360, 90);
+    await p.mouse.dblclick(...s.from); assert.equal(((await p.evaluate((i) => __play.game.group(i).r, s.id)) - r1 + 360) % 360, 45, 'double click turns once');
+  },
+  async 'touch-solve-from-tray'(p) {
+    await begin(p, { n: 9, options: { settings: { options: { start: 'tray' } } } }); const f = await finger(p);
+    for (let i = 0; i < 40; i++) {
+      const s = await plan(p); if (!s) break;
+      if (s.stuck) { const y = await p.evaluate(() => __play.slot(0)[1]); await f.down([300, y]); for (let k = 1; k <= 8; k++) await f.move([300 - k * 25, y]); await f.up(); await p.waitForTimeout(500); continue; } // swipe the tray along
+      await f.down(s.from); for (let k = 1; k <= 6; k++) await f.move([s.from[0] + ((s.to[0] - s.from[0]) * k) / 6, s.from[1] + ((s.to[1] - s.from[1]) * k) / 6]);
+      await p.waitForTimeout(260); const gap = await p.evaluate(() => { const h = __play.held; return h ? __play.touchGap(__play.ptrs.get(h.id)) : 0; });
+      await f.move([s.to[0], s.to[1] + gap]); await p.waitForTimeout(40); if (i === 3) await p.screenshot({ path: '.tooling/shots/e2e-touch.png' }); await f.up(); await p.waitForTimeout(150);
+    }
+    assert.equal(await left(p), 1); await p.waitForSelector('.result', { timeout: 8000 }); await p.waitForTimeout(700); await p.screenshot({ path: '.tooling/shots/e2e-touch-done.png' });
+  },
+  async 'touch-pinch-pan-twist'(p) {
+    await begin(p, { n: 9, rot: '90°', options: { settings: { options: { start: 'table' } } } }); const f = await finger(p), cam = () => p.evaluate(() => ({ ...__play.cam }));
+    const a = await cam(), mid = await p.evaluate(() => { const P = __play; return [P.pz.w / 2 * P.cam.zoom + P.cam.x, P.pz.h / 2 * P.cam.zoom + P.cam.y]; });
+    await f.down([mid[0] - 20, mid[1]]); await f.down([mid[0] - 20, mid[1]], [mid[0] + 20, mid[1]]); for (let k = 1; k <= 5; k++) await f.move([mid[0] - 20 - k * 8, mid[1]], [mid[0] + 20 + k * 8, mid[1]]); await f.up();
+    const b = await cam(); assert(Math.abs(b.zoom / a.zoom - 3) < 0.4 || b.zoom / a.zoom > 1.6, `zoom ${b.zoom / a.zoom}`); assert.equal(await p.evaluate(() => visualViewport.scale), 1, 'page itself did not zoom'); assert.equal(await p.evaluate(() => scrollY), 0);
+    await p.evaluate(() => __play.fit('all', 0)); await p.waitForTimeout(200);
+    const s = await plan(p), r0 = s.r; await f.down(s.from); for (let k = 1; k <= 4; k++) { await f.move([s.from[0] + k * 6, s.from[1]]); } await p.waitForTimeout(260);
+    const o = [s.from[0] + 24, s.from[1]], R = o[0] > 300 ? -90 : 90; await f.down(o, [o[0] + R, o[1]]); for (let k = 1; k <= 9; k++) await f.move(o, [o[0] + R * Math.cos((k * Math.PI) / 18), o[1] + R * Math.sin((k * Math.PI) / 18)]);
+    const r1 = await p.evaluate((i) => __play.game.group(i).r, s.id); assert.equal((r1 - r0 + 360) % 360, 90, `twist ${r0}->${r1}`); await f.up();
+  },
+  async 'wrong-neighbours-never-join'(p) {
+    await begin(p, { n: 25 });
+    const r = await p.evaluate(async () => {
+      // through the real drop path: every pair of non-neighbours, laid edge to edge
+      const P = __play, g = P.game, pz = g.pz, adj = new Set(pz.edges.filter((e) => e.b >= 0).flatMap((e) => [`${e.a},${e.b}`, `${e.b},${e.a}`])); let tried = 0, joined = 0; const start = JSON.stringify(g.state());
+      for (let a = 0; a < 25; a++) for (let b = 0; b < 25; b++) if (a !== b && !adj.has(`${a},${b}`)) for (const [dx, dy] of [[0, 0], [1, 0], [0, 1]]) {
+        g.load(JSON.parse(start)); const B = g.group(b), q = pz.pieces[b], [x, y] = g.map(B, q.cx, q.cy), A = g.group(a); for (const o of g.groups.values()) if (o !== A && o !== B) o.x += 1e6;
+        g.place(A, pz.pieces[a].cx, pz.pieces[a].cy, x + dx * (pz.w / 5), y + dy * (pz.h / 5)); tried++; if (P.settle(A, A.pieces)) joined++;
+      } return { tried, joined };
+    });
+    assert(r.tried > 1000); assert.equal(r.joined, 0);
+  },
+  async 'group-move-undo-tray-hint'(p) {
+    await begin(p, { n: 16, options: { settings: { options: { boardSnap: false, start: 'table' } } } });
+    // build a pair away from the board, then drag it as one body
+    const pair = await p.evaluate(() => { const P = __play, g = P.game, e = P.pz.edges.find((k) => k.b >= 0), S = (w) => [w[0] * P.cam.zoom + P.cam.x, w[1] * P.cam.zoom + P.cam.y]; for (const k of g.groups.values()) if (k.pieces[0] !== e.a && k.pieces[0] !== e.b) P.game.toTray(k.pieces[0]); P.view.compact(P.order()); P.wake(); const A = P.pz.pieces[e.a], B = P.pz.pieces[e.b]; return { a: e.a, b: e.b, from: S(g.map(g.group(e.a), A.cx, A.cy)), to: S(g.map(g.group(e.b), A.cx, A.cy)), b2: S(g.map(g.group(e.b), B.cx, B.cy)) }; });
+    await p.mouse.move(...pair.from); await p.mouse.down(); await p.mouse.move(pair.to[0] + 3, pair.to[1] + 2, { steps: 5 }); await p.mouse.up(); await p.waitForTimeout(150);
+    assert.deepEqual(await p.evaluate(({ a, b }) => __play.game.group(a) === __play.game.group(b), pair), true, 'pair joined');
+    const pos = () => p.evaluate(({ a, b }) => { const g = __play.game, q = __play.pz.pieces; return [a, b].map((i) => g.map(g.group(i), q[i].cx, q[i].cy)); }, pair), q0 = await pos();
+    await p.mouse.move(...pair.b2); await p.mouse.down(); await p.mouse.move(pair.b2[0] + 90, pair.b2[1] + 60, { steps: 5 }); await p.mouse.up(); const q1 = await pos(), z = await p.evaluate(() => __play.cam.zoom);
+    for (const i of [0, 1]) assert(Math.abs((q1[i][0] - q0[i][0]) * z - 90) < 1 && Math.abs((q1[i][1] - q0[i][1]) * z - 60) < 1, 'both moved together');
+    await p.keyboard.press('Control+z'); await p.keyboard.press('Control+z'); assert.equal(await left(p), 16); await p.keyboard.press('Control+y'); assert.equal(await left(p), 15);
+    await p.keyboard.press('h'); assert.equal(await p.evaluate(() => __play.stats.hints), 1);
+    await p.getByRole('button', { name: '메뉴' }).click(); await p.getByRole('button', { name: '트레이에 모두 담기' }).click(); await p.waitForTimeout(700); assert.equal(await p.evaluate(() => __play.game.tray.length), 14);
+    await p.keyboard.press('b'); assert(await p.evaluate(() => __play.trayItems().every((i) => __play.pz.pieces[i].rim))); await p.keyboard.press('b');
+    await p.screenshot({ path: '.tooling/shots/e2e-tray.png' });
+    await p.getByRole('button', { name: '메뉴' }).click(); await p.getByRole('button', { name: '테이블에 모두 꺼내기' }).click(); await p.waitForTimeout(700); assert.equal(await p.evaluate(() => __play.game.tray.length), 0);
+  },
+  async 'save-restore-many'(p) {
+    const ids = [], states = [];
+    for (const [art, n, rot] of [['lion', 25, '자유'], ['wave', 9, '없음'], ['lion', 25, '자유']]) {
+      await begin(p, { art, n, rot }); await p.evaluate(() => { const P = __play, g = P.game; for (const i of [1, 2]) { g.moveBy(g.group(i), 33.25, -20.5); } g.toTray(3); P.stats.moves = 7; P.onChange(); }); await p.waitForTimeout(800);
+      ids.push(await p.evaluate(() => location.hash)); states.push(await p.evaluate(() => JSON.stringify([__play.game.state(), __play.pz.edges.map((e) => [...e.pts])])));
+    }
+    assert.notEqual(JSON.parse(states[0])[1].join(), JSON.parse(states[2])[1].join(), 'same picture, new cut');
+    for (let i = 0; i < 3; i++) { await p.goto('about:blank'); await p.goto(URL_ + ids[i]); await ready(p); assert.equal(await p.evaluate(() => JSON.stringify([__play.game.state(), __play.pz.edges.map((e) => [...e.pts])])), states[i], `game ${i} restored exactly`); assert.equal(await p.evaluate(() => __play.stats.moves), 7); }
+    // a change right before the page dies must survive as well
+    await p.evaluate(() => { __play.game.moveBy(__play.game.group(5), 111, 0); dispatchEvent(new Event('pagehide')); }); const s = await p.evaluate(() => JSON.stringify(__play.game.state())); await p.reload(); await ready(p); assert.equal(await p.evaluate(() => JSON.stringify(__play.game.state())), s);
+    await p.getByRole('button', { name: '저장하고 나가기' }).click(); await p.waitForSelector('.shelf .card'); assert.equal(await p.locator('.shelf .card').count(), 3); await p.waitForTimeout(400); await p.screenshot({ path: '.tooling/shots/e2e-shelf.png' });
+  },
+  async 'upload-formats'(p) {
+    await p.goto(URL_);
+    for (const [f, w, h] of [['landscape.jpg', 1800, 1200], ['portrait.webp', 1200, 1800], ['square.png', 1000, 1000], ['alpha.png', 900, 700], ['low.png', 1200, 900], ['exif6.jpg', 600, 400], ['photo.heic', 1000, 750]]) {
+      await p.setInputFiles('[data-testid=file]', FIX + f); await p.waitForSelector('.edit .info', { timeout: 30000 }); assert.match(await p.locator('.info span').innerText(), new RegExp(`^${w} × ${h} `), f);
+      if (f === 'exif6.jpg') { const c = await p.evaluate(() => { const c = document.querySelector('.crop-wrap canvas'), g = c.getContext('2d'), at = (x) => [...g.getImageData(c.width * x, c.height / 2, 1, 1).data]; return [at(0.25), at(0.75)]; }); assert(c[0][0] > 180 && c[1][2] > 180, 'upright: red left, blue right'); }
+      await p.getByRole('button', { name: '다른 사진' }).click(); await p.waitForSelector('.hero');
+    }
+    for (const [f, msg] of [['broken.jpg', '손상'], ['notes.jpg', '형식'], ['empty.png', '빈 파일']]) { await p.setInputFiles('[data-testid=file]', FIX + f); await p.waitForFunction((m) => document.querySelector('.toast.bad')?.textContent.includes(m), msg); }
+  },
+  async 'upload-huge-exact'(p) {
+    await p.goto(URL_); await p.setInputFiles('[data-testid=file]', FIX + 'huge.jpg'); await p.waitForSelector('.edit .info', { timeout: 30000 }); assert.match(await p.locator('.info span').innerText(), /^8000 × 6000 /); await p.getByRole('button', { name: '다음', exact: true }).click(); await setup(p, 100, '없음');
+    const a = await p.evaluate(() => __play.view.audit()); assert.deepEqual([a.width, a.missing, a.twice, a.differing, a.mae], [4096, 0, 0, 0, 0]); assert(Math.abs(a.ssim - 1) < 1e-9);
+  },
+  async 'crop-and-transparent'(p) {
+    await p.goto(URL_); await p.setInputFiles('[data-testid=file]', FIX + 'alpha.png'); await p.getByRole('radio', { name: '잘라서 쓰기' }).click(); await p.getByRole('radio', { name: '1:1' }).click(); await p.getByRole('button', { name: '오른쪽으로 돌리기' }).click(); await p.screenshot({ path: '.tooling/shots/e2e-crop.png' }); await p.getByRole('radio', { name: '원본 그대로' }).click(); await p.getByRole('button', { name: '왼쪽으로 돌리기' }).click(); await p.getByRole('button', { name: '다음', exact: true }).click(); await setup(p, 25, '없음');
+    const a = await p.evaluate(() => __play.view.audit()); assert.deepEqual([a.width, a.height, a.missing, a.twice, a.differing], [900, 700, 0, 0, 0]); await p.screenshot({ path: '.tooling/shots/e2e-alpha.png' });
+  },
+  async 'share-file-and-link'(p, c) {
+    await begin(p, { n: 30, art: 'irises', rot: '45°' }); await p.evaluate(() => { __play.game.toTray(4); __play.onChange(); }); await p.waitForTimeout(700); const s = await p.evaluate(() => [JSON.stringify(__play.pz.edges.map((e) => [...e.pts])), JSON.stringify(__play.game.state())]);
+    await p.evaluate(() => { navigator.canShare = undefined; }); const files = {};
+    for (const [k, n] of [['cut', '이 조각 그대로'], ['progress', '진행 상황까지'], ['picture', '그림과 설정만']]) { await p.getByRole('button', { name: '메뉴' }).click(); await p.getByRole('button', { name: '친구에게 보내기' }).click(); const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: n }).click()]); files[k] = await readFile(await d.path()); await p.waitForTimeout(200); }
+    // a friend's browser
+    const c2 = await c.browser().newContext(DESK), q = await c2.newPage(); await q.goto(URL_);
+    const open = async (buf) => { await q.goto(URL_); await q.waitForSelector('.hero'); await q.setInputFiles('[data-testid=pbp]', { name: 'x.pbp', mimeType: 'application/octet-stream', buffer: buf }); }, get = () => q.evaluate(() => [JSON.stringify(__play.pz.edges.map((e) => [...e.pts])), JSON.stringify(__play.game.state())]);
+    await open(files.progress); await ready(q); assert.deepEqual(await get(), s, 'progress file restores everything'); await open(files.cut); await q.waitForFunction(() => location.hash.startsWith('#/play')); await ready(q); assert.equal((await get())[0], s[0], 'same cut'); await open(files.picture); await q.waitForFunction(() => location.hash.startsWith('#/play')); await ready(q); assert.notEqual((await get())[0], s[0], 'new cut'); assert.equal(await q.evaluate(() => __play.pz.pieces.length), 30);
+    const bad = Buffer.from(files.cut); bad.writeInt16LE(-3000, bad.length - (await stat('public/art/irises.webp')).size - 4000); await open(bad.subarray(0, bad.length - 10)); await q.waitForSelector('.toast.bad');
+    await q.goto(URL_ + '#/new?art=lion&count=97&rotation=quarter&shape=angular&complexity=3&mode=free'); await q.reload(); await q.waitForSelector('.setup'); assert.equal(await q.getByLabel('직접').inputValue(), '97'); await q.getByRole('button', { name: '퍼즐 시작' }).click(); await ready(q); assert.deepEqual(await q.evaluate(() => [__play.pz.pieces.length, __play.pz.shape, __play.opt.rotation]), [97, 'angular', 'quarter']); await c2.close();
+  },
+  async 'modes'(p) {
+    await p.goto(URL_); await p.click('[data-art=andes]'); await p.getByRole('radio', { name: '기록 도전' }).click(); await setup(p, 9, '없음'); assert.equal(await p.getByRole('button', { name: '힌트' }).count(), 0); assert.equal(await p.getByRole('button', { name: '원본 보기' }).count(), 0);
+    await p.goto(URL_); await p.click('[data-art=andes]'); await p.getByRole('radio', { name: '시간 제한' }).click(); await setup(p, 9, '없음'); await p.evaluate(() => { __play.stats.ms = 20 * 60000 - 900; }); await p.waitForSelector('text=시간이 다 됐어요', { timeout: 4000 }); await p.getByRole('button', { name: '제한 없이 계속' }).click(); await p.waitForTimeout(500); assert.equal(await p.locator('dialog[open]').count(), 0);
+    const t0 = await p.evaluate(() => __play.elapsed()); await p.getByRole('button', { name: '메뉴' }).click(); const t1 = await p.evaluate(() => __play.elapsed()); await p.waitForTimeout(600); assert.equal(await p.evaluate(() => __play.elapsed()), t1, 'clock stops in the menu'); assert(t1 >= t0);
+  },
+  async 'daily-and-english'(p, c) {
+    await p.goto(URL_); await p.click('.daily'); await ready(p); const cut = await p.evaluate(() => JSON.stringify(__play.pz.edges.map((e) => [...e.pts]))), c2 = await c.browser().newContext({ ...DESK, locale: 'en-US', colorScheme: 'dark' }), q = await c2.newPage(); await q.goto(URL_); assert.match(await q.locator('h1').innerText(), /piece together today/); await q.click('.daily'); await ready(q); assert.equal(await q.evaluate(() => JSON.stringify(__play.pz.edges.map((e) => [...e.pts]))), cut, 'everyone gets the same daily cut'); await q.screenshot({ path: '.tooling/shots/e2e-dark.png' }); await c2.close();
+  },
+  async 'offline'(p, c) {
+    if (!(await p.goto(URL_).then(() => p.evaluate(() => 'serviceWorker' in navigator)))) return; await p.evaluate(() => navigator.serviceWorker.ready); await p.evaluate(() => navigator.serviceWorker.controller || new Promise((r) => navigator.serviceWorker.addEventListener('controllerchange', r))); await p.evaluate(async () => { (await navigator.serviceWorker.ready).active.postMessage('warm'); }); await p.evaluate(async () => { for (let i = 0; i < 100 && !(await caches.match('./art/wave.webp')); i++) await new Promise((r) => setTimeout(r, 200)); });
+    await c.setOffline(true); await p.reload(); await p.waitForSelector('.hero'); await p.click('[data-art=pitcher]'); await setup(p, 9, '없음'); assert.equal(await p.evaluate(() => __play.pz.pieces.length), 9); await c.setOffline(false);
+  },
+  async 'landscape-phone'(p) { await begin(p, { n: 25, art: 'lion', rot: '90°', options: { settings: { options: { start: 'tray' } } } }); await p.screenshot({ path: '.tooling/shots/e2e-land.png' }); assert.equal(await p.evaluate(() => { const r = document.querySelector('.tools').getBoundingClientRect(); return r.bottom <= innerHeight && r.left >= 0 && r.top >= 0; }), true); },
+  async 'tablet'(p) { await begin(p, { n: 100, art: 'harvesters', options: { settings: { options: { start: 'tray' } } } }); await p.screenshot({ path: '.tooling/shots/e2e-tablet.png' }); await p.setViewportSize({ width: 1080, height: 810 }); await p.waitForTimeout(400); await p.screenshot({ path: '.tooling/shots/e2e-tablet-land.png' }); },
+};
+const DEVICE = { 'touch-solve-from-tray': PHONE, 'touch-pinch-pan-twist': PHONE, 'landscape-phone': LAND, tablet: TAB };
+
+const want = process.argv.slice(2), names = Object.keys(T).filter((n) => !want.length || want.some((w) => n.includes(w)));
+const b = await launch({ headless: true, args: ['--enable-gpu', '--use-angle=d3d11'] }), t0 = Date.now(); let bad = 0;
+const queue = [...names];
+await Promise.all(Array.from({ length: Math.min(5, queue.length) }, async () => {
+  for (let n; (n = queue.shift());) {
+    const c = await b.newContext(DEVICE[n] ?? DESK), p = await c.newPage(), errs = [], s = Date.now(); p.setDefaultTimeout(12000); p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/PictureError|puzzle file|ERR_INTERNET|Failed to load|not a puzzle/.test(m.text()) && errs.push(m.text()));
+    try { await Promise.race([T[n](p, c), new Promise((_, no) => setTimeout(() => no(new Error('took longer than 80 s')), 80000))]); assert.deepEqual(errs, []); console.log(`ok    ${n} ${((Date.now() - s) / 1000).toFixed(1)}s`); } catch (e) { bad++; console.log(`FAIL  ${n} ${((Date.now() - s) / 1000).toFixed(1)}s: ${e.message.split('\n').slice(0, 7).join(' | ')} ${errs.slice(0, 2).join(' | ')}`); await p.screenshot({ path: `.tooling/shots/fail-${n}.png` }).catch(() => {}); }
+    await c.close().catch(() => {});
+  }
+}));
+await b.close(); console.log(`${names.length - bad}/${names.length} passed in ${((Date.now() - t0) / 1000).toFixed(0)}s`); process.exit(bad ? 1 : 0);
