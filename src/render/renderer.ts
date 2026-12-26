@@ -1,0 +1,474 @@
+import type { Puzzle } from '../core/puzzle.ts';
+import { compareImages, type ImageDiff } from '../core/metrics.ts';
+import { buildMesh, STRIDE, type Mesh } from './mesh.ts';
+
+export interface Camera { x: number; y: number; zoom: number }
+export interface TrayBox { x: number; y: number; w: number; h: number; radius: number }
+export interface Look {
+  table: [number, number, number];
+  dark: boolean;
+  accent: [number, number, number];
+  /** Opacity of the ghost picture on the board. */
+  guide: number;
+  /** 1 = relief and cut lines visible, 0 = plain picture. */
+  relief: number;
+  /** 1 = cream backing behind see-through pictures, 0 = none. */
+  backing: number;
+  shadows: boolean;
+  board: number;
+}
+export interface Audit extends ImageDiff { width: number; height: number; missing: number; twice: number }
+
+/** Something drawn as one body: a group, or a loose piece. */
+interface Unit { key: number; pieces: number[]; start: number; count: number; ibo: WebGLBuffer | null; cx: number; cy: number; rad: number; live: boolean }
+
+const PIECE_VS = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+layout(location=0) in vec2 a_pos; layout(location=1) in vec2 a_n; layout(location=2) in float a_role; layout(location=3) in uvec2 a_id;
+uniform sampler2D u_pieces; uniform sampler2D u_edges;
+uniform vec4 u_view;   // world -> clip: scale.xy, offset.xy
+uniform vec4 u_css;    // css px -> clip
+uniform vec2 u_size;   // board size
+uniform float u_cell, u_relief, u_shadow; uniform vec3 u_accent; uniform float u_px; // world units per css px
+out vec2 v_uv; out vec4 v_col; flat out float v_tex; flat out float v_a;
+void main(){
+  int id=int(a_id.x);
+  vec4 t=texelFetch(u_pieces,ivec2(0,id),0), s=texelFetch(u_pieces,ivec2(1,id),0), m=texelFetch(u_pieces,ivec2(2,id),0);
+  if(s.w<=0.004){ gl_Position=vec4(3.,3.,3.,1.); return; }
+  float lift=s.x, glow=s.y, flash=s.z, screen=m.x, scale=length(t.xy);
+  float joined=texelFetch(u_edges,ivec2(int(a_id.y)&255,int(a_id.y)>>8),0).r;
+  vec2 n=a_n*(127./63.), p=a_pos;
+  float unit=min(u_cell,mix(u_cell,64.*u_px,.35));
+  float rim=min(u_cell*.034,3.2*u_px/ max(.35,screen>.5?scale*u_px*1.:1.));
+  if(screen>.5) rim=u_cell*.034;
+  float soft=u_cell*(.05+.10*lift);
+  vec2 rot=t.xy/max(scale,1e-9);
+  int role=int(a_role+.5);
+  if(role==2) p-=n*rim;
+  if(role==3) p-=n*u_cell*.05;
+  if(role==4) p+=n*(soft+glow*u_cell*.04);
+  vec2 w=vec2(t.x*p.x-t.y*p.y,t.y*p.x+t.x*p.y)+t.zw;
+  if(role>=3) w+=vec2(.018+.05*lift,.03+.10*lift)*u_cell*scale*(1.-glow);
+  else w+=vec2(-.012,-.028)*lift*u_cell*scale;
+  gl_Position=vec4(screen>.5? w*u_css.xy+u_css.zw : w*u_view.xy+u_view.zw,0.,1.);
+  v_uv=a_pos/u_size; v_a=s.w; v_tex=0.; v_col=vec4(0.);
+  if(role==0){ v_tex=1.; v_col=vec4(vec3(flash*.22),0.); }
+  else if(role<3){
+    vec2 rn=vec2(rot.x*n.x-rot.y*n.y,rot.y*n.x+rot.x*n.y);
+    float l=dot(normalize(rn+vec2(1e-6)),vec2(-.55,-.835));
+    float k=u_relief*mix(1.,.34,joined);
+    float e=role==1?1.:0.;
+    vec4 hi=vec4(vec3(1.),1.)*max(l,0.)*.62, lo=vec4(0.,0.,0.,1.)*(max(-l,0.)*.5+.13);
+    v_col=(hi+lo*(1.-hi.a))*k*e;
+    v_col=mix(v_col,vec4(1.)*e,joined*flash*.75);
+  } else {
+    float a=role==3?1.:0.;
+    float base=u_shadow*(.40+.05*lift)*u_relief;
+    v_col=mix(vec4(0.,0.,0.,base),vec4(u_accent,1.)*.95,glow)*a*(1.-joined);
+  }
+}`;
+const PIECE_FS = `#version 300 es
+precision mediump float; precision highp sampler2D;
+in highp vec2 v_uv; in vec4 v_col; flat in float v_tex; flat in float v_a;
+uniform sampler2D u_img; uniform vec4 u_back; out vec4 o;
+void main(){
+  vec4 c=v_col;
+  if(v_tex>.5){ vec4 t=texture(u_img,v_uv); t+=u_back*(1.-t.a); c=vec4(t.rgb+v_col.rgb*t.a*(1.-t.rgb),t.a); }
+  o=c*v_a;
+}`;
+const QUAD_VS = `#version 300 es
+void main(){ vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); gl_Position=vec4(p*2.-1.,0.,1.); }`;
+const TABLE_FS = `#version 300 es
+precision highp float; uniform sampler2D u_img;
+uniform vec2 u_res; uniform float u_dpr; uniform vec3 u_cam; uniform vec2 u_size; uniform vec3 u_table; uniform float u_dark,u_guide,u_board; uniform vec2 u_org;
+out vec4 o;
+float h(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float box(vec2 p,vec2 c,vec2 b,float r){ vec2 d=abs(p-c)-b+r; return length(max(d,0.))+min(max(d.x,d.y),0.)-r; }
+void main(){
+  vec2 px=vec2(gl_FragCoord.x-u_org.x,u_org.y-gl_FragCoord.y)/u_dpr;
+  vec2 w=(px-u_cam.xy)/u_cam.z;
+  vec2 q=px/(u_res/u_dpr)-.5;
+  vec3 c=u_table*(1.-dot(q,q)*(.16+.22*u_dark));
+  // brushed felt: two scales of noise fixed to the screen, too faint to compete with the picture
+  c+=(h(floor(px*1.5))-.5)*.014+(h(floor(px/vec2(9.,1.2)))-.5)*.008;
+  float d=box(w,u_size*.5,u_size*.5,0.)*u_cam.z;
+  vec3 mat=mix(c*(u_dark>.5?.72:.93),c,1.-u_board);
+  float edge=smoothstep(.75,-.75,d);
+  float inner=exp(min(d,0.)/9.)*.16*u_board;
+  vec3 b=mat*(1.-inner);
+  if(u_guide>0.&&d<1.){ vec4 g=texture(u_img,w/u_size); b=mix(b,g.rgb+b*(1.-g.a),u_guide); }
+  c=mix(c+ (u_dark>.5?.05:.10)*u_board*smoothstep(2.2,.6,abs(d-1.2)),b,edge);
+  o=vec4(c,1.);
+}`;
+const PANEL_FS = `#version 300 es
+precision highp float; uniform vec2 u_org; uniform float u_dpr; uniform vec4 u_box; uniform float u_radius; uniform vec3 u_table; uniform float u_dark; out vec4 o;
+void main(){
+  vec2 p=vec2(gl_FragCoord.x-u_org.x,u_org.y-gl_FragCoord.y)/u_dpr; vec2 c=u_box.xy+u_box.zw*.5;
+  vec2 k=abs(p-c)-u_box.zw*.5+u_radius; float d=length(max(k,0.))+min(max(k.x,k.y),0.)-u_radius;
+  float a=smoothstep(.7,-.7,d);
+  float s=(1.-a)*exp(-max(d,0.)/11.)*.22;
+  vec3 col=mix(mix(u_table,vec3(1.),.55),u_table*.62,u_dark);
+  col+=smoothstep(1.6,.4,abs(d+.6))*(u_dark>.5?.07:.12);
+  o=vec4(col*a*.96,a*.96+s);
+}`;
+const AUDIT_FS = `#version 300 es
+precision highp float; in highp vec2 v_uv; in vec4 v_col; flat in float v_tex; flat in float v_a; uniform sampler2D u_img; uniform float u_count; out vec4 o;
+void main(){ if(v_tex<.5) discard; o=u_count>.5?vec4(1./255.):texture(u_img,v_uv); }`;
+
+const FLOATS = 12;
+
+export class Renderer {
+  readonly canvas: HTMLCanvasElement;
+  readonly gl: WebGL2RenderingContext;
+  mesh!: Mesh;
+  /** Transform table: [a,b,tx,ty] [lift,glow,flash,alpha] [screen,-,-,-] per piece. */
+  data!: Float32Array;
+  edgeState!: Uint8Array;
+  dpr = 1;
+  width = 1;
+  height = 1;
+  drawn = { units: 0, calls: 0, skipped: 0 };
+  onRestore: () => void = () => {};
+  lost = false;
+  private pz!: Puzzle;
+  private img: ImageBitmap | null = null;
+  private progs!: Record<'piece' | 'table' | 'panel' | 'audit', { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }>;
+  private vao!: WebGLVertexArrayObject;
+  private blank!: WebGLVertexArrayObject;
+  private pieceIbo!: WebGLBuffer;
+  private baseIbo!: WebGLBuffer;
+  private vbo!: WebGLBuffer;
+  private tex!: WebGLTexture;
+  private dataTex!: WebGLTexture;
+  private edgeTex!: WebGLTexture;
+  private base: Unit[] = [];
+  private tops: Unit[] = [];
+  private live = new Map<number, Unit>();
+  private edgeDirty = true;
+
+  constructor(canvas: HTMLCanvasElement, antialias = true) {
+    this.canvas = canvas;
+    const gl = canvas.getContext('webgl2', { alpha: false, antialias, depth: false, stencil: false, powerPreference: 'high-performance' });
+    if (!gl) throw new Error('webgl2');
+    this.gl = gl;
+    canvas.addEventListener('webglcontextlost', this.onLost);
+    canvas.addEventListener('webglcontextrestored', this.onBack);
+    this.init();
+  }
+  private onLost = (e: Event) => { e.preventDefault(); this.lost = true; };
+  private onBack = () => { this.lost = false; this.init(); this.upload(); this.onRestore(); };
+
+  static maxTexture(): number {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    const n = gl ? (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) : 0;
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return n;
+  }
+
+  private init() {
+    const gl = this.gl;
+    const make = (vs: string, fs: string) => {
+      const p = gl.createProgram()!;
+      for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
+        const s = gl.createShader(t)!;
+        gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s) ?? 'shader');
+        gl.attachShader(p, s);
+      }
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p) ?? 'link');
+      const u: Record<string, WebGLUniformLocation | null> = {};
+      const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) as number;
+      for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i)!; u[a.name] = gl.getUniformLocation(p, a.name); }
+      gl.useProgram(p);
+      if (u.u_img) gl.uniform1i(u.u_img, 0);
+      if (u.u_pieces) gl.uniform1i(u.u_pieces, 1);
+      if (u.u_edges) gl.uniform1i(u.u_edges, 2);
+      return { p, u };
+    };
+    this.progs = { piece: make(PIECE_VS, PIECE_FS), table: make(QUAD_VS, TABLE_FS), panel: make(QUAD_VS, PANEL_FS), audit: make(PIECE_VS, AUDIT_FS) };
+    this.vao = gl.createVertexArray()!; this.blank = gl.createVertexArray()!;
+    this.vbo = gl.createBuffer()!; this.pieceIbo = gl.createBuffer()!; this.baseIbo = gl.createBuffer()!;
+    this.tex = gl.createTexture()!; this.dataTex = gl.createTexture()!; this.edgeTex = gl.createTexture()!;
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  load(pz: Puzzle, img: ImageBitmap) {
+    this.pz = pz; this.img = img;
+    this.mesh = buildMesh(pz);
+    this.data = new Float32Array(pz.pieces.length * FLOATS);
+    for (let i = 0; i < pz.pieces.length; i++) this.setPiece(i, 1, 0, 0, 0, 0, 0, 0, 1, false);
+    this.edgeState = new Uint8Array(256 * Math.ceil(pz.edges.length / 256));
+    this.upload();
+  }
+
+  private upload() {
+    if (!this.img) return;
+    const gl = this.gl, m = this.mesh;
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, m.verts, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, STRIDE, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.BYTE, true, STRIDE, 8);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.UNSIGNED_BYTE, false, STRIDE, 10);
+    gl.enableVertexAttribArray(3); gl.vertexAttribIPointer(3, 2, gl.UNSIGNED_SHORT, STRIDE, 12);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.pieceIbo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.index, gl.STATIC_DRAW);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, this.img);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    this.filter(true);
+    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+    if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    for (const [unit, t] of [[gl.TEXTURE1, this.dataTex], [gl.TEXTURE2, this.edgeTex]] as const) {
+      gl.activeTexture(unit); gl.bindTexture(gl.TEXTURE_2D, t);
+      for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+    }
+    this.edgeDirty = true;
+    this.base = []; this.tops = []; this.live.clear();
+  }
+  private filter(smooth: boolean) {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, smooth ? gl.LINEAR_MIPMAP_LINEAR : gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, smooth ? gl.LINEAR : gl.NEAREST);
+  }
+
+  setPiece(id: number, a: number, b: number, tx: number, ty: number, lift: number, glow: number, flash: number, alpha: number, screen: boolean) {
+    const d = this.data, o = id * FLOATS;
+    d[o] = a; d[o + 1] = b; d[o + 2] = tx; d[o + 3] = ty;
+    d[o + 4] = lift; d[o + 5] = glow; d[o + 6] = flash; d[o + 7] = alpha; d[o + 8] = screen ? 1 : 0;
+  }
+  setEdge(i: number, v: number) { const k = Math.round(v * 255); if (this.edgeState[i] !== k) { this.edgeState[i] = k; this.edgeDirty = true; } }
+
+  // ---- draw order ---------------------------------------------------------
+
+  private indices(units: { pieces: number[] }[]): { data: Uint32Array; starts: number[] } {
+    const { index, range } = this.mesh;
+    let total = 0;
+    for (const u of units) for (const p of u.pieces) total += range[p * 4 + 3] - range[p * 4];
+    const data = new Uint32Array(total), starts: number[] = [];
+    let k = 0;
+    for (const u of units) {
+      starts.push(k);
+      // a whole body at a time: all its shadows, then all faces, then all rims
+      for (let part = 0; part < 3; part++) for (const p of u.pieces) {
+        const s = range[p * 4 + part], e = range[p * 4 + part + 1];
+        data.set(index.subarray(s, e), k); k += e - s;
+      }
+    }
+    starts.push(k);
+    return { data, starts };
+  }
+  private unit(key: number, pieces: number[]): Unit {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const id of pieces) {
+      const p = this.pz.pieces[id];
+      x0 = Math.min(x0, p.cx); x1 = Math.max(x1, p.cx); y0 = Math.min(y0, p.cy); y1 = Math.max(y1, p.cy);
+    }
+    return { key, pieces: [...pieces], start: 0, count: 0, ibo: null, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, rad: Math.hypot(x1 - x0, y1 - y0) / 2 + this.pz.cell * 1.3, live: true };
+  }
+  /** Rebuilds the big shared index buffer in the given back-to-front order. */
+  compact(order: { id: number; pieces: number[] }[]) {
+    const gl = this.gl;
+    for (const t of this.tops) if (t.ibo) gl.deleteBuffer(t.ibo);
+    this.tops = []; this.live.clear();
+    this.base = order.map((g) => this.unit(g.id, g.pieces));
+    for (const u of this.base) this.live.set(u.key, u);
+    const { data, starts } = this.indices(this.base);
+    this.base.forEach((u, i) => { u.start = starts[i]; u.count = starts[i + 1] - starts[i]; });
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.baseIbo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+  }
+  /** Moves one body to the front (or replaces it) without touching the others. */
+  bringUp(key: number, pieces: number[]) {
+    this.remove(key);
+    const gl = this.gl, u = this.unit(key, pieces);
+    const { data } = this.indices([u]);
+    u.count = data.length;
+    u.ibo = gl.createBuffer();
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, u.ibo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    this.tops.push(u); this.live.set(key, u);
+  }
+  remove(key: number) {
+    const u = this.live.get(key);
+    if (!u) return;
+    u.live = false; this.live.delete(key);
+    if (u.ibo) { this.gl.deleteBuffer(u.ibo); this.tops = this.tops.filter((t) => t !== u); }
+  }
+  get loose() { return this.tops.length; }
+
+  // ---- frame --------------------------------------------------------------
+
+  resize(cssW: number, cssH: number, dpr: number) {
+    const w = Math.max(1, Math.round(cssW * dpr)), h = Math.max(1, Math.round(cssH * dpr));
+    if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
+    this.width = cssW; this.height = cssH; this.dpr = dpr;
+  }
+
+  private sendTables() {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.dataTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 3, this.pz.pieces.length, 0, gl.RGBA, gl.FLOAT, this.data);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.edgeTex);
+    if (this.edgeDirty) {
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, this.edgeState.length / 256, 0, gl.RED, gl.UNSIGNED_BYTE, this.edgeState);
+      this.edgeDirty = false;
+    }
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tex);
+  }
+
+  private pieceUniforms(cam: Camera, look: Look, w: number, h: number) {
+    const gl = this.gl, { p, u } = this.progs.piece;
+    gl.useProgram(p);
+    gl.uniform4f(u.u_view, (2 * cam.zoom) / w, (-2 * cam.zoom) / h, (2 * cam.x) / w - 1, 1 - (2 * cam.y) / h);
+    gl.uniform4f(u.u_css, 2 / w, -2 / h, -1, 1);
+    gl.uniform2f(u.u_size, this.pz.w, this.pz.h);
+    gl.uniform1f(u.u_cell, this.pz.cell);
+    gl.uniform1f(u.u_relief, look.relief);
+    gl.uniform1f(u.u_shadow, look.shadows ? (look.dark ? 1.35 : 1) : 0);
+    gl.uniform1f(u.u_px, 1 / cam.zoom);
+    gl.uniform3fv(u.u_accent, look.accent);
+    const b = look.backing;
+    gl.uniform4f(u.u_back, 0.97 * b, 0.95 * b, 0.91 * b, b);
+  }
+
+  private tableQuad(cam: Camera, look: Look, w: number, h: number, orgX: number, orgY: number) {
+    const gl = this.gl, { p, u } = this.progs.table;
+    gl.useProgram(p); gl.bindVertexArray(this.blank);
+    gl.uniform2f(u.u_res, w * this.dpr, h * this.dpr); gl.uniform1f(u.u_dpr, this.dpr);
+    gl.uniform2f(u.u_org, orgX, orgY);
+    gl.uniform3f(u.u_cam, cam.x, cam.y, cam.zoom); gl.uniform2f(u.u_size, this.pz.w, this.pz.h);
+    gl.uniform3fv(u.u_table, look.table); gl.uniform1f(u.u_dark, look.dark ? 1 : 0);
+    gl.uniform1f(u.u_guide, look.guide); gl.uniform1f(u.u_board, look.board);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  /** Draws all bodies except `skip`, leaving out everything outside the view. */
+  private bodies(cam: Camera, w: number, h: number, skip: number | null) {
+    const gl = this.gl, d = this.data;
+    const seen = (u: Unit) => {
+      const o = u.pieces[0] * FLOATS;
+      const x = (d[o] * u.cx - d[o + 1] * u.cy + d[o + 2]) * cam.zoom + cam.x, y = (d[o + 1] * u.cx + d[o] * u.cy + d[o + 3]) * cam.zoom + cam.y;
+      const r = u.rad * cam.zoom;
+      return x + r > 0 && y + r > 0 && x - r < w && y - r < h;
+    };
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.baseIbo);
+    let from = -1, to = -1;
+    const flush = () => { if (from >= 0) { gl.drawElements(gl.TRIANGLES, to - from, gl.UNSIGNED_INT, from * 4); this.drawn.calls++; } from = -1; };
+    for (const u of this.base) {
+      if (!u.live || u.key === skip || !seen(u)) { if (u.live) this.drawn.skipped++; flush(); continue; }
+      if (from < 0) from = u.start;
+      to = u.start + u.count; this.drawn.units++;
+    }
+    flush();
+    for (const u of this.tops) {
+      if (u.key === skip || !seen(u)) { this.drawn.skipped++; continue; }
+      this.body(u);
+    }
+  }
+  private body(u: Unit) {
+    const gl = this.gl;
+    if (u.ibo) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, u.ibo); gl.drawElements(gl.TRIANGLES, u.count, gl.UNSIGNED_INT, 0); }
+    else { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.baseIbo); gl.drawElements(gl.TRIANGLES, u.count, gl.UNSIGNED_INT, u.start * 4); }
+    this.drawn.calls++; this.drawn.units++;
+  }
+
+  render(cam: Camera, look: Look, tray: { box: TrayBox; pieces: number[] } | null, held: number | null, loupe: { box: TrayBox; cam: Camera } | null) {
+    if (this.lost) return;
+    const gl = this.gl, W = this.width, H = this.height, D = this.dpr;
+    this.drawn = { units: 0, calls: 0, skipped: 0 };
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    this.sendTables();
+    this.tableQuad(cam, look, W, H, 0, this.canvas.height);
+    this.pieceUniforms(cam, look, W, H);
+    this.bodies(cam, W, H, held);
+    if (tray) {
+      const { p, u } = this.progs.panel;
+      gl.useProgram(p); gl.bindVertexArray(this.blank);
+      gl.uniform2f(u.u_org, 0, this.canvas.height); gl.uniform1f(u.u_dpr, D);
+      gl.uniform4f(u.u_box, tray.box.x, tray.box.y, tray.box.w, tray.box.h); gl.uniform1f(u.u_radius, tray.box.radius);
+      gl.uniform3fv(u.u_table, look.table); gl.uniform1f(u.u_dark, look.dark ? 1 : 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.useProgram(this.progs.piece.p); gl.bindVertexArray(this.vao);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.pieceIbo);
+      const b = tray.box;
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(Math.round(b.x * D), Math.round((H - b.y - b.h) * D), Math.round(b.w * D), Math.round(b.h * D));
+      const r = this.mesh.range;
+      for (const id of tray.pieces) { gl.drawElements(gl.TRIANGLES, r[id * 4 + 3] - r[id * 4], gl.UNSIGNED_INT, r[id * 4] * 4); this.drawn.calls++; }
+      gl.disable(gl.SCISSOR_TEST);
+    }
+    const h = held !== null ? this.live.get(held) : undefined;
+    if (h) { gl.useProgram(this.progs.piece.p); gl.bindVertexArray(this.vao); this.body(h); }
+    if (loupe) {
+      const b = loupe.box, x = Math.round(b.x * D), y = Math.round((H - b.y - b.h) * D), w = Math.round(b.w * D), hh = Math.round(b.h * D);
+      gl.enable(gl.SCISSOR_TEST); gl.scissor(x, y, w, hh); gl.viewport(x, y, w, hh);
+      this.tableQuad(loupe.cam, look, b.w, b.h, x, y + hh);
+      this.pieceUniforms(loupe.cam, look, b.w, b.h);
+      this.bodies(loupe.cam, b.w, b.h, held);
+      if (h) this.body(h);
+      gl.disable(gl.SCISSOR_TEST);
+    }
+  }
+
+  /**
+   * Draws the assembled puzzle off-screen at one texel per pixel and compares
+   * it with the source texture. A second pass counts how many pieces cover
+   * each pixel. This checks the real GPU path, not a model of it.
+   */
+  audit(): Audit {
+    const gl = this.gl, W = this.img!.width, H = this.img!.height, n = this.pz.pieces.length;
+    const keep = this.data.slice();
+    for (let i = 0; i < n; i++) this.setPiece(i, 1, 0, 0, 0, 0, 0, 0, 1, false);
+    this.sendTables();
+    const fb = gl.createFramebuffer(), rt = gl.createTexture()!;
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, rt);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, W, H);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, rt, 0);
+    gl.viewport(0, 0, W, H);
+    const { p, u } = this.progs.audit;
+    gl.useProgram(p); gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.pieceIbo);
+    gl.uniform4f(u.u_view, 2 / this.pz.w, 2 / this.pz.h, -1, -1); gl.uniform4f(u.u_css, 0, 0, 0, 0);
+    gl.uniform2f(u.u_size, this.pz.w, this.pz.h); gl.uniform1f(u.u_cell, this.pz.cell); gl.uniform1f(u.u_px, 1);
+    this.filter(false);
+    const read = (count: number) => {
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      if (count) gl.blendFunc(gl.ONE, gl.ONE); else gl.disable(gl.BLEND);
+      gl.uniform1f(u.u_count, count);
+      gl.drawElements(gl.TRIANGLES, this.mesh.index.length, gl.UNSIGNED_INT, 0);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      const px = new Uint8Array(W * H * 4);
+      gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return px;
+    };
+    const cover = read(1), got = read(0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.tex, 0);
+    const want = new Uint8Array(W * H * 4);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, want);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fb); gl.deleteTexture(rt);
+    this.filter(true);
+    this.data.set(keep);
+    let missing = 0, twice = 0;
+    for (let i = 0; i < cover.length; i += 4) { if (cover[i] === 0) missing++; else if (cover[i] > 1) twice++; }
+    return { width: W, height: H, missing, twice, ...compareImages(want, got, W, H) };
+  }
+
+  dispose() {
+    this.canvas.removeEventListener('webglcontextlost', this.onLost);
+    this.canvas.removeEventListener('webglcontextrestored', this.onBack);
+    this.img?.close(); this.img = null;
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+}

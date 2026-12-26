@@ -1,0 +1,33 @@
+<!doctype html><meta charset=utf8><body style="margin:0"><canvas id=c style="width:1280px;height:800px"></canvas><script type=module>
+import { generatePuzzle } from '/src/core/puzzle.ts';
+import { freshRng } from '/src/core/rng.ts';
+import { Renderer } from '/src/render/renderer.ts';
+import { Game } from '/src/core/game.ts';
+const look={table:[.8,.84,.8],dark:false,accent:[1,.6,.2],guide:0,relief:1,backing:1,shadows:true,board:1};
+const frame=()=>new Promise(r=>requestAnimationFrame(r));
+async function loop(ms,draw){ const cpu=[],gap=[]; let last=performance.now(),end=last+ms; while(performance.now()<end){ await frame(); const a=performance.now(); draw(a); cpu.push(performance.now()-a); gap.push(a-last); last=a; } gap.shift(); const p=(l,q)=>l.sort((x,y)=>x-y)[Math.floor(l.length*q)]; return {fps:+(1000/(gap.reduce((x,y)=>x+y)/gap.length)).toFixed(1),p95gap:+p(gap,.95).toFixed(1),cpu:+p(cpu,.5).toFixed(2),cpu95:+p(cpu,.95).toFixed(2)}; }
+window.run=async(kind,n,ms=2500,dpr=2)=>{
+  const img=await createImageBitmap(await (await fetch('/art/harvesters.webp')).blob(),{premultiplyAlpha:'premultiply'});
+  const t0=performance.now(); const pz=generatePuzzle(n,img.width/img.height,'classic',2,freshRng()); const gen=performance.now()-t0;
+  const g=new Game(pz); g.scatter(freshRng(),1.6,'free');
+  const old=document.querySelector('canvas'), cv=old.cloneNode(); old.replaceWith(cv);
+  const cam=t=>{const z=.32+.05*Math.sin(t/400);return {x:640-pz.w/2*z,y:400-pz.h/2*z,zoom:z}};
+  const t1=performance.now();
+  if(kind==='gl'){
+    const r=new Renderer(cv); r.load(pz,img); r.resize(1280,800,dpr);
+    for(const gr of g.groups.values()){const a=gr.r*Math.PI/180;r.setPiece(gr.pieces[0],Math.cos(a),Math.sin(a),gr.x,gr.y,0,0,0,1,false);}
+    r.compact([...g.groups.values()]); r.render(cam(0),look,null,null,null); r.gl.finish(); const setup=performance.now()-t1;
+    const zoomAll=await loop(ms,t=>r.render(cam(t),look,null,null,null)); const audit=n<=1000?r.audit():null; r.dispose();
+    return {kind,n,gen:+gen.toFixed(0),setup:+setup.toFixed(0),...zoomAll,audit};
+  }
+  // sprite approach: every piece masked, bevelled and shadowed once into an atlas
+  const s=img.width/pz.w, box=pz.cell*1.7, px=Math.ceil(box*s), per=Math.floor(4096/px), pages=[]; const sprite=[];
+  pz.pieces.forEach((p,i)=>{const k=i%(per*per); if(!k){const o=new OffscreenCanvas(4096,Math.min(4096,Math.ceil((n-i)/per)*px));pages.push(o);} const c=pages.at(-1).getContext('2d'); const sx=(k%per)*px, sy=Math.floor(k/per)*px;
+    c.save(); c.translate(sx+px/2,sy+px/2); c.scale(s,s); c.translate(-p.cx,-p.cy); const path=new Path2D(); let first=true; for(const e of p.loop){const q=pz.edges[Math.abs(e)-1].pts; for(let j=0;j<q.length;j+=2){const m=e>0?j:q.length-2-j; first?path.moveTo(q[m],q[m+1]):path.lineTo(q[m],q[m+1]); first=false;}} path.closePath();
+    c.shadowColor='#0006'; c.shadowBlur=6; c.shadowOffsetY=3; c.fill(path); c.shadowColor='transparent'; c.clip(path); c.drawImage(img,0,0,pz.w,pz.h); c.strokeStyle='#fff6'; c.lineWidth=2; c.stroke(path); c.restore(); sprite.push([pages.length-1,sx,sy]); });
+  cv.width=1280*dpr; cv.height=800*dpr; const c=cv.getContext('2d',{alpha:false}); const setup=performance.now()-t1;
+  const list=[...g.groups.values()].map(gr=>({p:pz.pieces[gr.pieces[0]],c:g.map(gr,pz.pieces[gr.pieces[0]].cx,pz.pieces[gr.pieces[0]].cy),a:gr.r*Math.PI/180}));
+  const r=await loop(ms,t=>{const m=cam(t);c.setTransform(1,0,0,1,0,0);c.fillStyle='#cdd6cd';c.fillRect(0,0,cv.width,cv.height);for(const q of list){const [pg,x,y]=sprite[q.p.id];const k=m.zoom*dpr,co=Math.cos(q.a)*k,si=Math.sin(q.a)*k;c.setTransform(co,si,-si,co,(q.c[0]*m.zoom+m.x)*dpr,(q.c[1]*m.zoom+m.y)*dpr);c.drawImage(pages[pg],x,y,px,px,-box/2,-box/2,box,box);}});
+  return {kind,n,setup:+setup.toFixed(0),atlasMB:+(pages.reduce((a,p)=>a+p.width*p.height*4,0)/1048576).toFixed(0),...r};
+};
+</script>
