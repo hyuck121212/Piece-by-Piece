@@ -125,10 +125,10 @@ export function App() {
   const tabs: [Tab, IconName][] = [['home', 'home'], ['challenge', 'flag'], ['shop', 'shop'], ['library', 'box'], ['records', 'cup']], inner = view.v === 'edit' || view.v === 'setup', tap = () => { audio.unlock(); audio.play('tap'); };
   return <div className={`app ${inner ? 'inner' : ''}`}>
     <header className="top">{inner && <Btn icon="back" kind="ghost" label={t('back')} onClick={() => history.back()} />}<a href="#/" aria-label="Piece by Piece" onClick={() => { audio.unlock(); knock(); }}><Logo /></a>
-      <nav className="tabs">{tabs.map(([k, i]) => <a key={k} href={`#/${k === 'home' ? '' : k}`} className={view.v === k ? 'on' : ''} aria-current={view.v === k ? 'page' : undefined} onClick={tap}><Icon n={i} /><span>{t(k)}</span></a>)}</nav>
+      <nav className="tabs">{tabs.map(([k, i]) => <a key={k} href={`#/${k === 'home' ? '' : k}`} className={view.v === k ? 'on' : ''} aria-current={view.v === k ? 'page' : undefined} onClick={() => { tap(); if (k === 'challenge') setFocus(null); }}><Icon n={i} /><span>{t(k)}</span></a>)}</nav>
       <div className="corner"><a href="#/shop" className="purse" aria-label={t('coinsN', { n: w.coins })} onClick={tap}><Coins n={w.coins} /></a><a href="#/settings" className={`gear ${view.v === 'settings' ? 'on' : ''}`} aria-label={t('settings')} title={t('settings')} onClick={tap}><Icon n="gear" /></a></div></header>
     {view.v === 'home' && <Home onFile={openFile} onArt={openArt} onResume={(id) => void session.loadGame(id).then(openGame)} onOpenFile={openPbp} />}
-    {view.v === 'challenge' && <Challenge key={focus ? focus.day + focus.level : ''} focus={focus} busy={busy} toast={say} onStart={(d, l) => void challenge(d, l)} />}{view.v === 'shop' && <Shop />}
+    {view.v === 'challenge' && <Challenge key={focus ? focus.day + focus.level : ''} focus={focus} busy={busy} toast={say} onToday={() => setFocus(null)} onStart={(d, l) => void challenge(d, l)} />}{view.v === 'shop' && <Shop />}
     {view.v === 'edit' && draft?.bmp && <Edit pic={draft.pic} bmp={draft.bmp} onError={failed} onOther={() => go('?photo', true)} onNext={(p) => { setSetup(p); go('setup'); }} />}
     {view.v === 'setup' && setup && <Setup key={setup.id} pic={setup} busy={busy} onStart={(o) => void start(setup, o)} />}
     {view.v === 'library' && <Library onResume={(id) => void session.loadGame(id).then(openGame)} onAgain={async (id) => { const p = await session.loadPicture(id); if (p) { setSetup(p); go('setup'); } else say(t('errMissing'), true); }} />}

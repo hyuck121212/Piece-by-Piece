@@ -2,6 +2,7 @@
 // usage: FFMPEG=path node scripts/record_demo.mjs web|phone      (needs a preview server on :4173)
 // The pointer, the captions and the frame around the phone screen are added; everything else is the running game.
 import { launch } from './chrome.mjs';
+import { challengeDay, packSlip } from '../src/core/challenge.ts';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 const kind = process.argv[2] ?? 'web', phone = kind === 'phone', FF = process.env.FFMPEG ?? 'ffmpeg', URL_ = process.env.URL ?? 'http://localhost:4173/', TMP = `.tooling/demo-${kind}/`, OUT = 'docs/media/';
@@ -41,7 +42,7 @@ async function go(to, ms, touch = false) {
   for (let t = 0; t < 1;) { t = Math.min(1, (Date.now() - s) / ms); const k = ease(t), c = Math.sin(Math.PI * k) * bow; at = [a[0] + (to[0] - a[0]) * k + n[0] * c, a[1] + (to[1] - a[1]) * k + n[1] * c]; if (touch) await send('touchMove', [at]); else await p.mouse.move(...at); await new Promise((f) => setTimeout(f, 7)); }
 }
 async function tap(l, o = {}) {
-  l = typeof l === 'string' ? p.locator(l).first() : l.first(); await l.scrollIntoViewIfNeeded(); const q = await l.boundingBox(), c = [q.x + q.width / 2, q.y + q.height / 2];
+  l = typeof l === 'string' ? p.locator(l).first() : l.first(); await l.evaluate((e) => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, h = document.elementFromPoint(x, y); if (!h || !(e.contains(h) || h.contains(e))) { e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' }); return new Promise((f) => setTimeout(f, 520)); } }); const q = await l.boundingBox(), c = [q.x + q.width / 2, q.y + q.height / 2];
   if (phone) { at = c; await send('touchStart', [c]); await wait(70); await send('touchEnd', []); await wait(120); } else { await go(c, o.ms ?? 480); await wait(60); await p.mouse.down(); await wait(50); await p.mouse.up(); }
 }
 const level = (n) => p.locator('.levels button').filter({ hasText: new RegExp(`^${n}(?!\\d)`) });
@@ -71,40 +72,40 @@ async function place(s, pace = 1) {
   if (process.env.TRACE) await p.screenshot({ path: `${TMP}t${tn++}.png` });
   if (process.env.TRACE) console.log(s.id, 'turn', s.r, 'groups', await left(), 'fixed', await p.evaluate(() => [...__play.game.groups.values()].filter((g) => g.locked).flatMap((g) => g.pieces).join()), 'mode', await p.evaluate(() => [__play.mode, __play.ptrs.size].join()), 'zoom', await p.evaluate(() => +__play.cam.zoom.toFixed(3)));
 }
-async function play(n, pace) { for (let i = 0; i < n; i++) { const s = await next(); if (!s) return; if (s.stuck) { if (phone) { const y = await p.evaluate(() => __play.slot(0)[1]); at = [320, y]; await send('touchStart', [at]); await go([120, y], 260, true); await send('touchEnd', []); await wait(350); continue; } throw new Error('stuck'); } await place(s, pace); } }
+async function play(n, pace) { for (let i = 0; i < n; i++) { const f = p.locator('.friend'); if (await f.count()) { const was = caps.at(-1).ko; say('조각 밑에 숨어 있던 친구를 잡으면 보너스 코인'); await wait(250); await tap(f); console.log('a friend was caught'); await wait(1500); say(was); } const s = await next(); if (!s) return; if (s.stuck) { if (phone) { const y = await p.evaluate(() => __play.slot(0)[1]); at = [320, y]; await send('touchStart', [at]); await go([120, y], 260, true); await send('touchEnd', []); await wait(350); continue; } throw new Error('stuck'); } await place(s, pace); } }
 const left = () => p.evaluate(() => __play.game.groups.size);
 
 // ---- the story -----------------------------------------------------------
 process.on('uncaughtException', async (e) => { console.log(caps.at(-1)?.ko, e.message.split('\n')[0]); await p.screenshot({ path: TMP + 'fail.png' }).catch(() => {}); process.exit(1); });
+// Starts with an empty purse like a new player. Only the two friends' times in the ranking link are made up for the demo.
+const slip = packSlip({ day: challengeDay(), level: 'easy', list: [{ id: 'demofrda', name: '친구 A', ms: 41000, moves: 27 }, { id: 'demofrdb', name: '친구 B', ms: 68000, moves: 31 }] });
+const begun = async () => { await p.waitForFunction(() => window.__play && !document.querySelector('.veil') && !document.querySelector('.result') && __play.game.groups.size > 1); await wait(3200); };
+const finish = async () => { await p.waitForSelector('.result'); };
 if (!phone) {
   say('Piece by Piece — 내 사진으로 만드는 진짜 직소 퍼즐'); await wait(2300);
-  say('사진 고르기 · 사진은 기기 밖으로 나가지 않습니다'); const [fc] = await Promise.all([p.waitForEvent('filechooser'), tap(btn('내 사진 고르기'))]); await fc.setFiles({ name: '항구의 저녁.jpg', mimeType: 'image/jpeg', buffer: readFileSync(TMP + '../demo.jpg') }); await p.waitForSelector('.edit'); await wait(1500); await tap(btn('다음')); await p.waitForSelector('.setup'); await wait(500);
-  say('4조각부터 2,000조각까지 자유롭게'); await tap(level(100)); await wait(550); await tap(level(500)); await wait(650); await tap(level(25)); await wait(500);
-  say('회전 방식과 조각 모양도 따로 고릅니다'); await tap(radio('90°')); await wait(400); await p.locator('.setup .panel').hover().catch(() => {}); await tap(p.getByRole('radiogroup', { name: '조각 모양' }).getByRole('radio').nth(1)); await wait(800);
-  await tap(btn('퍼즐 시작')); say('매번 새로운 곡선으로 잘리고, 섞입니다'); await p.waitForFunction(() => window.__play && !document.querySelector('.veil')); await wait(3300);
-  say('끌고, 돌리고(Q · E), 딱 맞추기'); await play(5, 1.05);
-  say('먼저 이어 붙인 조각은 한 덩어리로 움직입니다');
-  const pair = await p.evaluate(() => { const P = __play, g = P.game, z = P.pz, S = (w) => [w[0] * P.cam.zoom + P.cam.x, w[1] * P.cam.zoom + P.cam.y], out = []; for (const e of z.edges) if (e.b >= 0) for (const [a, b] of [[e.a, e.b], [e.b, e.a]]) { const A = g.group(a), B = g.group(b), q = z.pieces[a], w = z.pieces[b]; if (A.locked || B.locked || A.pieces.length > 1 || B.pieces.length > 1) continue; const from = S(g.map(A, q.cx, q.cy)), to = S(g.map(B, q.cx, q.cy)), bp = S(g.map(B, w.cx, w.cy)); const board = [S([0, 0]), S([z.w, z.h])]; if (P.hit(...from) !== a || P.hit(...bp) !== b || to[0] < 50 || to[1] < 80 || to[0] > innerWidth - 50 || to[1] > innerHeight - 110) continue; if (to[0] > board[0][0] - 30 && to[0] < board[1][0] + 30 && to[1] > board[0][1] - 30 && to[1] < board[1][1] + 30) continue; const near = z.pieces[a].loop.concat(w.loop).map((s) => z.edges[Math.abs(s) - 1]).filter((k) => k.b >= 0).some((k) => g.group(k.a).locked || g.group(k.b).locked); out.push({ a, b, from, to, r: A.r - B.r, d: Math.hypot(from[0] - to[0], from[1] - to[1]) - (near ? 400 : 0) }); } return out.sort((x, y) => x.d - y.d)[0]; });
-  if (pair) { await place(pair, 1.1); const s = await p.evaluate(([a]) => { const P = __play, g = P.game, G = g.group(a), q = P.pz.pieces[a], S = (w) => [w[0] * P.cam.zoom + P.cam.x, w[1] * P.cam.zoom + P.cam.y]; return { from: S(g.map(G, q.cx, q.cy)), to: S([q.cx, q.cy]), r: G.r, n: G.pieces.length }; }, [pair.a]); console.log('group of', s.n); await wait(300); await place(s, 1.35); }
-  say('휠로 확대해 세밀하게'); const f = await p.evaluate(() => { const P = __play, s = [...P.game.groups.values()].find((g) => g.locked), q = P.pz.pieces[s.pieces[0]]; return [q.cx * P.cam.zoom + P.cam.x, q.cy * P.cam.zoom + P.cam.y]; }); await go(f, 400); for (let i = 0; i < 9; i++) { await p.mouse.wheel(0, -90); await wait(55); } await wait(900); for (let i = 0; i < 9; i++) { await p.mouse.wheel(0, 90); await wait(45); } await p.keyboard.press('0'); await wait(500);
-  say('저장 버튼 없이 자동 저장 — 창을 닫았다 열어도'); const st = JSON.stringify(await p.evaluate(() => __play.game.state())); await wait(700); await p.goto('about:blank'); await wait(500); await p.goto(URL_); await wait(1400); say('그 자리 그대로 이어집니다'); await tap(p.locator('.card.game .shot')); await p.waitForFunction(() => window.__play && !document.querySelector('.veil')); if (JSON.stringify(await p.evaluate(() => __play.game.state())) !== st) throw new Error('not restored'); await wait(1200);
-  say('이웃한 조각이 정확히 만나야만 붙습니다'); await play(60, 0.62);
-  say('완성하면 자른 선이 사라지고 원본이 나타납니다'); await p.waitForFunction(() => !!document.querySelector('.result')); await wait(1700);
-  say('맞춘 퍼즐과 원본의 픽셀 차이 0'); await tap(btn('원본과 비교')); await p.waitForFunction(() => /차이: 0/.test(document.querySelector('[data-testid=audit]')?.textContent ?? '')); const sl = await p.locator('.cmp input').boundingBox(); await go([sl.x + sl.width / 2, sl.y + sl.height / 2], 300); await p.mouse.down(); await go([sl.x + sl.width * 0.08, sl.y + sl.height / 2], 700); await go([sl.x + sl.width * 0.92, sl.y + sl.height / 2], 1100); await p.mouse.up(); await wait(500);
-  say('같은 사진도 다시 하면 완전히 다른 퍼즐'); await tap(btn('새 조각으로 다시')); await p.waitForFunction(() => window.__play && !document.querySelector('.veil') && !document.querySelector('.result')); await wait(4300);
+  say('내 사진을 넣거나, 테마별 추천 사진으로 시작'); await tap(btn('사진 고르기')); await wait(1300); await tap('dialog [data-theme-id=space]'); await wait(900); await tap('dialog [data-theme-id=food]'); await wait(900); await tap('dialog [data-theme-id=animals]'); await wait(700); await tap(btn('다른 거 추천')); await wait(900); await tap('dialog .wall [data-art=turtle]'); await p.waitForSelector('.setup'); await wait(700);
+  say('조각 수와 회전 방식은 마음대로'); await tap(level(100)); await wait(600); await p.getByLabel('직접').fill('16'); await p.keyboard.press('Enter'); await wait(500); await tap(radio('90°')); await wait(700);
+  await tap(btn('퍼즐 시작')); say('매번 새로운 곡선으로 잘리고, 섞입니다'); await begun();
+  say('끌고, 돌리고(Q · E), 딱 맞추기'); await play(6, 0.95); say('이어서 맞추면 이펙트가 점점 커집니다'); await play(40, 0.62);
+  say('힌트를 적게 쓸수록 코인을 더 받습니다'); await finish(); await wait(3600);
+  say('코인으로 여는 이펙트 상점'); await tap(p.locator('.result').getByRole('button', { name: '홈', exact: true })); await p.waitForSelector('.home'); await wait(300); await tap(p.locator('.tabs a').filter({ hasText: '상점' })); await p.waitForFunction(() => document.querySelectorAll('.goods img').length > 5); await wait(1000);
+  await tap('[data-item="join:flame"]'); await wait(1500); await tap('[data-item="join:bolt"]'); await wait(1500); await tap('[data-item="join:galaxy"]'); await wait(1900);
+  say('완성 연출도 사기 전에 미리 보기'); await tap(radio('완성할 때')); await wait(700); await tap('[data-item="finale:fireworks"]'); await wait(4800);
+  say('모은 코인으로 벚꽃잎을 샀습니다'); await tap(radio('맞출 때')); await wait(400); await tap('[data-item="join:petal"]'); await wait(1100); await tap(p.getByRole('button', { name: '사기' })); await p.waitForSelector('[data-item="join:petal"].worn', { timeout: 2000 }); await wait(1800);
+  say('친구가 보낸 순위 링크를 열면 기록이 합쳐집니다'); await p.evaluate((d) => { location.hash = `#/rank?d=${d}`; }, slip); await p.waitForSelector('.ranks li'); await wait(1300); await p.evaluate(() => document.querySelector('.rank-head').scrollIntoView({ behavior: 'smooth', block: 'center' })); await wait(1900);
+  say('오늘의 챌린지 — 모두 같은 그림, 같은 조각'); await tap('[data-level=easy] .btn'); await begun(); await play(60, 0.5);
+  say('빠른 순서로 순위가 정해집니다'); await finish(); await wait(4600);
 } else {
   say('휴대폰에서도 같은 게임을 그대로'); await wait(2100);
-  say('사진을 고르거나 바로 찍어서 시작'); const [fc] = await Promise.all([p.waitForEvent('filechooser'), tap(btn('내 사진 고르기'))]); await fc.setFiles({ name: '열기구 축제.jpg', mimeType: 'image/jpeg', buffer: readFileSync(TMP + '../demo-phone.jpg') }); await p.waitForSelector('.edit'); await wait(1500); await tap(btn('다음')); await p.waitForSelector('.setup'); await wait(700);
-  say('조각 수와 회전 방식 고르기'); await tap(level(64)); await wait(900); await p.getByLabel('직접').fill('12'); await p.keyboard.press('Enter'); await p.evaluate(() => document.activeElement?.blur()); await wait(600); await tap(radio('90°')); await wait(600);
-  await tap(btn('퍼즐 시작')); say('새로운 모양으로 잘려 트레이에 담깁니다'); await p.waitForFunction(() => window.__play && !document.querySelector('.veil')); await wait(3200);
-  say('한 손가락으로 끌고, 두 번째 손가락으로 돌리기'); await play(4, 0.95);
-  say('트레이에서 꺼내 곧바로 제자리로'); await play(2, 1.1);
-  say('두 손가락으로 확대하고 이동'); const c = await p.evaluate(() => { const P = __play; return [P.pz.w / 2 * P.cam.zoom + P.cam.x, P.pz.h * 0.55 * P.cam.zoom + P.cam.y]; }); const pinch = async (a, z, ms, dy = 0) => { const s = Date.now(); for (let t = 0; t < 1;) { t = Math.min(1, (Date.now() - s) / ms); const q = a + (z - a) * ease(t), y = c[1] + dy * ease(t); await send('touchMove', [[c[0] - q, y + q * 0.5], [c[0] + q, y - q * 0.5]]); await new Promise((f) => setTimeout(f, 8)); } };
-  const empty = await p.evaluate(() => { const P = __play; for (let y = P.area().y + 20; y < 560; y += 14) for (let x = 60; x < 340; x += 14) if (P.hit(x, y) < 0 && P.hit(x + 40, y) < 0) return 1; return 0; }); await send('touchStart', [[c[0] - 30, c[1] + 15], [c[0] + 30, c[1] - 15]]); await pinch(30, 95, 900); await wait(350); await pinch(95, 95, 600, 70); await send('touchEnd', []); await wait(500); await p.evaluate(() => __play.fit('board', 380)); await wait(600); void empty;
-  say('앱이 꺼져도 자동 저장된 자리에서 다시'); const st = JSON.stringify(await p.evaluate(() => __play.game.state())); await wait(700); await p.goto('about:blank'); await wait(450); await p.goto(URL_); await wait(1000); await tap(p.locator('.card.game .shot')); await p.waitForFunction(() => window.__play && !document.querySelector('.veil')); if (JSON.stringify(await p.evaluate(() => __play.game.state())) !== st) throw new Error('not restored'); await wait(900);
-  say('마지막 조각까지'); await play(40, 0.7);
-  say('완성! 원본 사진이 그대로 나타납니다'); await p.waitForFunction(() => !!document.querySelector('.result')); await wait(2200);
-  say('같은 사진, 새로운 조각으로 한 판 더'); await tap(btn('새 조각으로 다시')); await p.waitForFunction(() => window.__play && !document.querySelector('.veil') && !document.querySelector('.result')); await wait(3600);
+  say('사진이 없으면 추천 사진으로'); await tap(btn('사진 고르기')); await wait(1300); await tap('dialog [data-theme-id=flowers]'); await wait(1000); await tap('dialog [data-theme-id=animals]'); await wait(900); await tap('dialog .wall [data-art=kitten]'); await p.waitForSelector('.setup'); await wait(800);
+  say('조각 수와 회전 방식 고르기'); await p.getByLabel('직접').fill('12'); await p.keyboard.press('Enter'); await p.evaluate(() => document.activeElement?.blur()); await wait(600); await tap(radio('90°')); await wait(700);
+  await tap(btn('퍼즐 시작')); say('새로운 모양으로 잘려 트레이에 담깁니다'); await begun();
+  say('한 손가락으로 끌고, 두 번째 손가락으로 돌리기'); await play(5, 0.95); say('트레이에서 꺼내 곧바로 제자리로'); await play(40, 0.75);
+  say('힌트를 적게 쓸수록 코인을 더 받습니다'); await finish(); await wait(3600);
+  say('코인으로 여는 이펙트 상점'); await tap(p.locator('.result').getByRole('button', { name: '홈', exact: true })); await p.waitForSelector('.home'); await wait(400); await tap(p.locator('.tabs a').filter({ hasText: '상점' })); await p.waitForFunction(() => document.querySelectorAll('.goods img').length > 5); await wait(1000);
+  await tap('[data-item="join:frost"]'); await wait(1800); await tap('[data-item="join:galaxy"]'); await wait(2000); await tap('[data-item="join:petal"]'); await wait(1300); await tap(p.getByRole('button', { name: '사기' })); await p.waitForSelector('[data-item="join:petal"].worn', { timeout: 2000 }); await wait(1700);
+  say('오늘의 챌린지 — 모두 같은 그림, 같은 조각'); await p.evaluate((d) => { location.hash = `#/rank?d=${d}`; }, slip); await p.waitForSelector('.ranks li'); await wait(1600); await tap('[data-level=easy] .btn'); await begun(); await play(6, 0.8);
+  say('친구들과 순위를 겨뤄 보세요'); await wait(1900);
 }
 caps.at(-1).to = (Date.now() - t0) / 1000; console.log('length', caps.at(-1).to.toFixed(1), 's, pieces left', await left());
 await r.evaluate(() => m.stop()); await r.waitForFunction(() => window.out, undefined, { timeout: 30000 }); writeFileSync(TMP + 'raw.webm', Buffer.from(await r.evaluate(() => window.out), 'base64'));
@@ -123,5 +124,5 @@ const tv = +flash[1], ta = +beep[1], cut = tv + (caps[0].from), len = caps.at(-1
 const inputs = ['-i', TMP + 'raw.webm', '-loop', '1', '-i', TMP + 'bg.png', ...(phone ? ['-loop', '1', '-i', TMP + 'mask.png'] : []), ...caps.flatMap((_, i) => ['-i', `${TMP}c${i}.png`])], base = phone ? 3 : 2;
 let g = `[0:a]atrim=start=${(cut + ta - tv).toFixed(3)},asetpts=PTS-STARTPTS,volume=5dB,alimiter=limit=0.9[aud];[0:v]trim=start=${cut.toFixed(3)},setpts=PTS-STARTPTS,fps=30,scale=${W}:${H}:flags=lanczos,format=rgba[v];` + (phone ? `[2:v]crop=${W}:${H}:0:0,alphaextract[k];[v][k]alphamerge[v2];[1:v]fps=30[bg];[bg][v2]overlay=${X}:${Y}:shortest=1[o0];` : `[1:v]fps=30[bg];[bg][v]overlay=0:0:shortest=1[o0];`);
 caps.forEach((k, i) => { g += `[o${i}][${base + i}:v]overlay=0:0:enable='between(t,${k.from.toFixed(2)},${(k.to - 0.02).toFixed(2)})'[o${i + 1}];`; }); g += `[o${caps.length}]format=yuv420p[out]`;
-execFileSync(FF, ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex', g, '-map', '[out]', '-map', '[aud]', '-t', len.toFixed(2), '-c:v', 'libx264', '-preset', 'medium', '-crf', '21', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-map_metadata', '-1', `${OUT}demo-${kind}.mp4`], { stdio: 'inherit' });
+execFileSync(FF, ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex', g, '-map', '[out]', '-map', '[aud]', '-t', len.toFixed(2), '-c:v', 'libx264', '-preset', 'medium', '-crf', '24', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-map_metadata', '-1', `${OUT}demo-${kind}.mp4`], { stdio: 'inherit' });
 const ts = (s) => new Date(s * 1000).toISOString().slice(11, 23).replace('.', ','); writeFileSync(`${OUT}demo-${kind}.srt`, caps.map((k, i) => `${i + 1}\n${ts(k.from)} --> ${ts(k.to)}\n${k.ko}\n`).join('\n'));

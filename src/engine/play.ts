@@ -52,6 +52,8 @@ export class Play {
   finished = false;
   /** A golden piece, and a piece somebody hides under; -1 for none. */
   lucky = -1;
+  /** While the picture is still being cut there is nothing to take or to hint at. */
+  private cutting = false;
   hider = -1;
   private combo = 0;
   private comboAt = 0;
@@ -463,7 +465,7 @@ export class Play {
   private local(e: PointerEvent | WheelEvent): [number, number] { const r = this.view.canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
 
   private down = (e: PointerEvent) => {
-    if (this.finished || (e.pointerType === 'mouse' && e.button === 2)) return;
+    if (this.finished || this.cutting || (e.pointerType === 'mouse' && e.button === 2)) return;
     const [x, y] = this.local(e), touch = e.pointerType !== 'mouse';
     try { this.view.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
     this.ptrs.set(e.pointerId, { x, y, sx: x, sy: y, t: performance.now(), touch });
@@ -808,7 +810,7 @@ export class Play {
   }
 
   hint(): boolean {
-    if (this.finished || this.held) return false;
+    if (this.finished || this.held || this.cutting) return false;
     const h = this.game.hint(this.selected, this.rng);
     if (!h) return false;
     this.stats.hints++;
@@ -822,13 +824,15 @@ export class Play {
       if (g.tray) { this.trayOpen = true; const i = this.trayItems().indexOf(id); this.trayScroll = Math.max(0, Math.min(this.trayMax(), (Math.floor(i / this.lanes()) - 1) * this.item())); }
       else pts.push(this.game.map(g, p.cx, p.cy));
     }
-    const a = this.area(), m = this.pz.cell;
-    const off = pts.some(([x, y]) => { const sx = x * this.cam.zoom + this.cam.x, sy = y * this.cam.zoom + this.cam.y; return sx < a.x + 20 || sy < a.y + 20 || sx > a.x + a.w - 20 || sy > a.y + a.h - 20; });
+    // measured from where the view is heading, so a hint never cuts a movement short
+    const a = this.area(), cam = this.camTween?.to ?? this.cam, m = this.pz.cell * 1.2;
+    const off = pts.some(([x, y]) => { const sx = x * cam.zoom + cam.x, sy = y * cam.zoom + cam.y; return sx < a.x + 20 || sy < a.y + 20 || sx > a.x + a.w - 20 || sy > a.y + a.h - 20; });
     if (off) {
-      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-      const c = this.boxCam(Math.min(...xs) - m * 1.5, Math.min(...ys) - m * 1.5, Math.max(...xs) + m * 1.5, Math.max(...ys) + m * 1.5, 0.9);
-      const z = Math.min(c.zoom, this.cam.zoom), k = z / c.zoom;
-      this.flyTo({ zoom: z, x: a.x + a.w / 2 - (a.x + a.w / 2 - c.x) * k, y: a.y + a.h / 2 - (a.y + a.h / 2 - c.y) * k }, 420);
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), x0 = Math.min(...xs) - m, y0 = Math.min(...ys) - m, x1 = Math.max(...xs) + m, y1 = Math.max(...ys) + m;
+      // never closer than now, and no further than it takes to bring both pieces in
+      const zoom = Math.min(cam.zoom, this.boxCam(x0, y0, x1, y1, 1).zoom), k = zoom / cam.zoom, mx = a.x + a.w / 2, my = a.y + a.h / 2;
+      const into = (at: number, lo: number, hi: number, from: number, to: number) => at + Math.max(0, from - (lo * zoom + at)) - Math.max(0, hi * zoom + at - to);
+      this.flyTo({ zoom, x: into(mx - (mx - cam.x) * k, x0, x1, a.x, a.x + a.w), y: into(my - (my - cam.y) * k, y0, y1, a.y, a.y + a.h) }, 420);
     }
     this.onEvent({ type: 'hint' }); this.onChange(); this.wake();
     return true;
@@ -895,7 +899,7 @@ export class Play {
   toggleRim(on = !this.rimOnly) { this.rimOnly = on; this.trayScroll = 0; this.selected = null; this.wake(); }
 
   /** Shop preview: one piece flies in with its trail and snaps into the finished rest. */
-  async demo(piece: number) {
+  async demo(piece: number): Promise<boolean> {
     const g = this.game.group(piece), p = this.pz.pieces[piece], u = 1 / this.cam.zoom, run = ++this.demoRun;
     const from = [p.cx + this.pz.cell * 1.15, p.cy + this.pz.cell * 0.95], D = 760; let last: [number, number] | null = null;
     this.view.fx.clear();
@@ -913,10 +917,11 @@ export class Play {
       };
       step();
     });
-    if (this.disposed || run !== this.demoRun) return;
+    if (this.disposed || run !== this.demoRun) return false;
     for (const i of near) this.view.setEdge(i, 1);
     this.view.fx.burst(this.opt.joinFx, { seams: near.map((i) => { const l: [number, number][] = [], q = this.pz.edges[i].pts; for (let k = 0; k < q.length; k += 6) l.push([q[k], q[k + 1]]); return l; }), x: p.cx, y: p.cy, u, power: 1.25, delay: 0 });
     this.wake();
+    return true;
   }
   private demoRun = 0;
 
@@ -925,7 +930,7 @@ export class Play {
   /** The picture gets cut, then the pieces fly to the table or into the tray. */
   async intro(toTray: boolean) {
     const calm = this.opt.calm, wait = (ms: number) => new Promise((r) => setTimeout(r, calm ? Math.min(ms, 80) : ms));
-    this.trayOpen = toTray;
+    this.trayOpen = toTray; this.cutting = true;
     this.fit('board', 0);
     this.relief = 0;
     this.wake();
@@ -937,7 +942,7 @@ export class Play {
     await wait(820);
     if (this.disposed) return;
     const all = this.pz.pieces.map((p) => p.id), pre = this.capture(all);
-    this.game.scatter(this.rng, this.viewAspect(), this.opt.rotation);
+    this.game.scatter(this.rng, this.viewAspect(), this.opt.rotation); this.cutting = false;
     if (toTray) {
       const mix = all.slice().sort(() => this.rng() - 0.5);
       for (const p of mix) this.game.toTray(p);

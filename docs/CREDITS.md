@@ -16,7 +16,7 @@
 | Apples and a Pot of Primroses | Paul Cézanne | https://www.metmuseum.org/art/collection/search/435882 |
 | Bouquet of Chrysanthemums | Auguste Renoir | https://www.metmuseum.org/art/collection/search/438012 |
 
-"새벽의 열기구", "밤의 항구 마을", 로고와 아이콘은 이 저장소의 스크립트(`scripts/make_illustrations.mjs`, `scripts/make_brand.mjs`)가 그린 것입니다. 시연 영상에 쓴 사진 두 장도 이 두 그림입니다.
+"새벽의 열기구", "밤의 항구 마을", 로고와 아이콘은 이 저장소의 스크립트(`scripts/make_illustrations.mjs`, `scripts/make_brand.mjs`)가 그린 것입니다. 시연 영상에는 추천 사진 '바다거북의 산책'과 '데이지 밭의 아기 고양이', 챌린지 그림 '붓꽃'(빈센트 반 고흐, 1890)이 나옵니다. 사진의 출처는 `docs/PHOTOS.md`에 있습니다.
 
 테마별 사진은 Wikimedia Commons의 CC0 사진과 NASA 사진입니다. 한 장씩의 출처는 [사진 출처](PHOTOS.md)에 있습니다. 숨은 친구 그림은 `src/ui/Critter.tsx`에 코드로 그렸습니다.
 

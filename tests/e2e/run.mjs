@@ -16,6 +16,7 @@ async function begin(p, { art = 'balloons', n = 9, rot = '없음', options = {} 
   await p.reload(); await p.click(`[data-art=${art}]`); await setup(p, n, rot);
 }
 async function setup(p, n, rot) {
+  await p.evaluate(() => { window.__play = undefined; }); // so that ready() waits for the new game, not the last one
   await p.getByLabel('직접').fill(String(n)); await p.getByRole('radio', { name: rot, exact: true }).click(); await p.getByRole('button', { name: '퍼즐 시작' }).click(); await ready(p);
 }
 async function ready(p) { await p.waitForFunction(() => window.__play && !document.querySelector('.veil')); await p.waitForFunction(() => { const s = __play.game.state(); return s.groups.length === 1 || s.groups.some((g) => g.x || g.y || g.tray); }); await p.waitForTimeout(1700); }
@@ -39,13 +40,16 @@ const left = (p) => p.evaluate(() => __play.game.groups.size);
 
 async function solveMouse(p, turn) {
   for (let i = 0; i < 400; i++) {
+    // a hidden friend that popped up is caught first, as it takes the press
+    const pal = await p.evaluate(() => document.querySelector('.friend:not(.got)')?.getBoundingClientRect().toJSON()); if (pal) { await p.mouse.click(pal.x + pal.width / 2, pal.y + pal.height / 2); await p.waitForFunction(() => !document.querySelector('.friend:not(.got)')); }
     const s = await plan(p); if (!s) return; assert(!s.stuck, `no reachable piece, ${s.stuck} left`);
     const before = await left(p);
     await p.mouse.move(...s.from); await p.mouse.down(); await p.mouse.move((s.from[0] + s.to[0]) / 2, (s.from[1] + s.to[1]) / 2, { steps: 2 });
     if (turn) for (let d = ((s.want - s.r) % 360 + 360) % 360; d >= turn / 2 && 360 - d >= turn / 2; d -= turn) await p.keyboard.press('e');
     // step beside the grip point: rotation turned the piece around the pointer
     await p.mouse.move(s.to[0] + 2, s.to[1] - 2, { steps: 3 }); await p.mouse.up(); await p.waitForTimeout(110);
-    assert((await left(p)) < before || i < 1, `piece ${s.id} did not connect`);
+    // without neighbours in place yet, a piece snaps to its own spot instead of joining
+    assert((await left(p)) < before || await p.evaluate((id) => __play.game.group(id).locked, s.id), `piece ${s.id} did not connect`);
   }
 }
 async function finger(p) {
@@ -193,12 +197,19 @@ const T = {
     // leaving and returning continues the same attempt
     await p.waitForTimeout(700); await p.getByRole('button', { name: '저장하고 나가기' }).click(); await p.waitForSelector('.home'); await p.goto(URL_ + '#/challenge'); await p.locator('[data-level=hard] .btn', { hasText: '이어 하기' }).click(); await ready(p); assert(await p.evaluate(() => __play.elapsed()) >= 600);
   },
+  async 'browser-back-saves'(p) {
+    await begin(p, { n: 16, art: 'wave' }); await p.evaluate(() => { __play.stats.ms += 60000; __play.hint(); history.back(); }); await p.waitForFunction(() => !document.querySelector('.play')); await p.goto(URL_); await p.locator('.card.game .shot').click(); await ready(p);
+    assert.equal(await p.evaluate(() => __play.stats.hints), 1, 'the hint is remembered'); assert(await p.evaluate(() => __play.elapsed()) >= 60000, 'so is the time');
+    // starting over must not bring the dropped game back
+    await p.getByRole('button', { name: '메뉴' }).click(); await p.getByRole('button', { name: '새로 잘라 다시 시작' }).click(); await p.locator('dialog').last().getByRole('button', { name: '다시 시작' }).click(); await p.waitForFunction(() => window.__play?.stats.hints === 0 && !document.querySelector('.veil')); await p.goto(URL_ + '#/'); await p.waitForSelector('.card.game'); assert.equal(await p.locator('.card.game').count(), 1);
+  },
   async 'ranking-by-link'(p, c) {
     await c.grantPermissions(['clipboard-read', 'clipboard-write']); await p.goto(URL_ + '#/challenge'); await p.getByLabel('순위에 보일 이름').fill('가나 수달'); await p.keyboard.press('Enter');
     await p.click('[data-level=easy] .btn'); await ready(p); await p.evaluate(() => { __play.stats.ms += 20000; }); await solveMouse(p, 0); await p.waitForSelector('.result .ranks .me', { timeout: 9000 });
     assert.match(await p.locator('.pay').innerText(), /챌린지 ×1.25/); await p.getByRole('button', { name: '순위 보내기' }).click(); await p.waitForSelector('text=링크를 복사했어요'); const link = (await p.evaluate(() => navigator.clipboard.readText())).split('\n').pop();
     const c2 = await c.browser().newContext(DESK), q = await c2.newPage(); await q.goto(link); await q.waitForSelector('text=1명의 기록을 순위에 더했어요'); assert.match(await q.locator('.ranks').innerText(), /가나 수달/); assert.equal(await q.locator('.ranks .me').count(), 0);
     await q.click('[data-level=easy] .btn'); await ready(q); await q.evaluate(() => { __play.stats.ms += 90000; }); await solveMouse(q, 0); await q.waitForSelector('.result .ranks .me', { timeout: 9000 }); assert.deepEqual(await q.locator('.result .ranks li').evaluateAll((l) => l.map((x) => x.classList.contains('me'))), [false, true], 'the slower time comes second');
+    const old = link.split('d=')[0] + 'd=' + Buffer.from(JSON.stringify([1, '2026-12-20', 'easy', [['aaaaaaaa', '옛 친구', 90000, 30]]])).toString('base64url'); await q.goto(old); await q.waitForSelector('text=2026-12-20 챌린지'); await q.getByRole('button', { name: '오늘의 챌린지로' }).click(); await q.waitForSelector('text=다음 챌린지까지');
     await q.goto(URL_ + '#/rank?d=broken'); await q.waitForSelector('.toast.bad'); await c2.close();
   },
   async 'ranking-server'(p, c) {
@@ -218,9 +229,9 @@ const T = {
     await p.goto(URL_); await p.getByRole('button', { name: '사진 고르기' }).click(); const [ch] = await Promise.all([p.waitForEvent('filechooser'), p.getByRole('button', { name: '내 사진 불러오기' }).click()]); await ch.setFiles('public/art/irises.webp'); await p.waitForSelector('.edit');
   },
   async 'shop'(p) {
-    await p.goto(URL_); await p.evaluate(() => localStorage.setItem('pbp:wallet', JSON.stringify({ coins: 500, welcomed: true }))); await p.goto(URL_ + '#/shop'); await p.reload(); await p.waitForFunction(() => document.querySelectorAll('.goods img').length > 5);
-    await p.click('[data-item="join:petal"]'); await p.getByRole('button', { name: '사기' }).click(); await p.waitForSelector('[data-item="join:petal"].worn'); assert.match(await p.locator('.purse').innerText(), /380/); await p.click('[data-item="join:galaxy"]'); assert(await p.getByRole('button', { name: '사기' }).isDisabled()); await p.waitForSelector('text=520코인이 더 필요해요');
-    await p.getByRole('radio', { name: '테이블보' }).click(); await p.click('[data-item="cloth:wood"]'); await p.getByRole('button', { name: '사기' }).click(); await p.reload(); assert.match(await p.locator('.purse').innerText(), /140/);
+    await p.goto(URL_); await p.waitForFunction(() => JSON.parse(localStorage.getItem('pbp:wallet') ?? '{}').welcomed); await p.evaluate(() => localStorage.setItem('pbp:wallet', JSON.stringify({ coins: 500, welcomed: true }))); await p.goto(URL_ + '#/shop'); await p.reload(); await p.waitForFunction(() => document.querySelectorAll('.goods img').length > 5);
+    await p.click('[data-item="join:petal"]'); await p.getByRole('button', { name: '사기' }).click(); await p.waitForSelector('[data-item="join:petal"].worn'); assert.match(await p.locator('.purse').innerText(), /420/); await p.click('[data-item="join:galaxy"]'); assert(await p.getByRole('button', { name: '사기' }).isDisabled()); await p.waitForSelector('text=480코인이 더 필요해요');
+    await p.getByRole('radio', { name: '테이블보' }).click(); await p.click('[data-item="cloth:wood"]'); await p.getByRole('button', { name: '사기' }).click(); await p.reload(); assert.match(await p.locator('.purse').innerText(), /180/);
     await p.goto(URL_ + '#/setup?art=wave'); await setup(p, 9, '없음'); assert.deepEqual(await p.evaluate(() => [__play.opt.joinFx, __play.opt.cloth]), ['petal', 1]); const s = await plan(p); await p.mouse.move(...s.from); await p.mouse.down(); await p.mouse.move(...s.to, { steps: 4 }); await p.mouse.up(); await p.waitForFunction(() => __play.view.fx.count > 10);
     await p.goto(URL_ + '#/settings'); await p.getByRole('button', { name: '모두 지우기' }).click(); await p.locator('dialog').getByRole('button', { name: '모두 지우기' }).click(); await p.waitForFunction(() => /^0$/.test(document.querySelector('.purse').innerText.trim()));
   },
@@ -235,6 +246,30 @@ const T = {
     await p.mouse.move(...s.from); await p.mouse.down(); await p.mouse.move(s.from[0] + 60, s.from[1] + 30, { steps: 4 }); await p.mouse.up(); await p.waitForSelector('.friend'); await p.waitForTimeout(500); await p.screenshot({ path: '.tooling/shots/e2e-friend.png' }); await p.locator('.friend').click(); await p.waitForSelector('text=새 친구를 찾았어요');
     assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('pbp:wallet')).coins), had + 25); await p.waitForTimeout(1300); await p.goto(URL_ + '#/records'); await p.waitForSelector('.friends li.got'); assert.equal(await p.locator('.friends li.got').count(), 1);
     await p.goto(URL_); await p.locator('.top .logo').click({ clickCount: 7 }); await p.waitForSelector('text=비밀을 찾았어요');
+  },
+  async 'hint-keeps-the-table-in-view'(p) {
+    const seen = () => p.evaluate(() => { const P = __play, g = P.game, a = P.area(), q = P.hintPair ? [P.hintPair.a, P.hintPair.b] : [], on = (id) => { const c = g.pz.pieces[id], [x, y] = P.toScreen(...g.map(g.group(id), c.cx, c.cy)); return x > a.x && y > a.y && x < a.x + a.w && y < a.y + a.h; }; return { all: g.pz.pieces.every((c) => on(c.id)), pair: q.length === 2 && q.every(on), zoom: P.cam.zoom, x: P.cam.x }; });
+    const hint = () => p.getByRole('button', { name: '힌트' }).click();
+    // asked for while the view is still pulling back from the picture to the whole table
+    for (let k = 0; k < 3; k++) {
+      await p.goto(URL_ + '#/setup?art=wave'); await p.evaluate(() => { window.__play = undefined; }); await p.getByLabel('직접').fill('16'); await p.getByRole('radio', { name: '없음', exact: true }).click(); await p.getByRole('button', { name: '퍼즐 시작' }).click();
+      await p.waitForFunction(() => window.__play && !document.querySelector('.veil')); if (await p.evaluate(() => [...__play.game.groups.values()].every((g) => !g.x && !g.y))) { await hint(); assert.equal(await p.evaluate(() => __play.cutting ? __play.stats.hints : 0), 0, 'nothing to hint at while the picture is being cut'); }
+      await p.waitForFunction(() => window.__play && [...__play.game.groups.values()].some((g) => g.x || g.y)); await hint(); await hint(); await p.waitForTimeout(1500);
+      const s = await seen(); assert(s.all && s.pair, `every piece still on screen, round ${k}`);
+    }
+    // asked for while looking somewhere else: the pair comes into view and nothing is magnified
+    await p.evaluate(() => { __play.zoomBy(2.2); __play.panBy(-500, -260); }); await p.waitForTimeout(200);
+    for (let k = 0; k < 6; k++) { const z = (await seen()).zoom; await hint(); await p.waitForTimeout(650); const s = await seen(); assert(s.pair, 'the hinted pair is on screen'); assert(s.zoom <= z * 1.001, 'a hint never zooms in'); }
+  },
+  async 'message-lets-pieces-through'(p) {
+    await begin(p, { n: 25, art: 'wave' }); await p.evaluate(() => { __play.hider = -1; __play.lucky = -1; });
+    for (let i = 0; i < 12 && !(await p.locator('.toast').count()); i++) { const s = await plan(p); await p.evaluate((id) => { __play.lucky = id; }, s.id); await p.mouse.move(...s.from); await p.mouse.down(); await p.mouse.move(...s.to, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(200); }
+    await p.waitForTimeout(150);
+    // put a loose piece right under the message and take it from there
+    const t = await p.locator('.toast').boundingBox(), at = [t.x + t.width / 2, t.y + t.height / 2];
+    const id = await p.evaluate(([x, y]) => { const P = __play, g = P.game, a = [...g.groups.values()].reverse().find((k) => !k.locked && k.pieces.length === 1), q = g.pz.pieces[a.pieces[0]], [wx, wy] = g.map(a, q.cx, q.cy); a.x += (x - P.cam.x) / P.cam.zoom - wx; a.y += (y - P.cam.y) / P.cam.zoom - wy; return a.pieces[0]; }, at);
+    const pos = () => p.evaluate((i) => { const a = __play.game.group(i); return [a.x, a.y]; }, id), p0 = await pos();
+    assert(await p.locator('.toast').isVisible()); await p.mouse.move(...at); await p.mouse.down(); await p.mouse.move(at[0] + 80, at[1] - 60, { steps: 4 }); await p.mouse.up(); assert.notDeepEqual(await pos(), p0, 'the piece under the message moved');
   },
   async 'strays-are-shown'(p) {
     await begin(p, { n: 9, art: 'balloons' });

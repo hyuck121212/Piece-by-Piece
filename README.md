@@ -1,6 +1,6 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo.svg" width="420" alt="Piece by Piece"></picture></p>
 <p align="center"><b>내 사진으로 만드는 진짜 직소 퍼즐</b><br>사진을 고르면 매번 새로운 모양으로 잘라 섞고, 다 맞추면 원본이 그대로 돌아옵니다.</p>
-<p align="center"><a href="https://hyuck121212.github.io/Piece-by-Piece/"><b>▶ 바로 플레이</b></a> · <a href="https://github.com/hyuck121212/Piece-by-Piece/releases/latest">Android APK</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-web.mp4">웹 시연 영상 (73초)</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-phone.mp4">휴대폰 화면 시연 영상 (52초)</a></p>
+<p align="center"><a href="https://hyuck121212.github.io/Piece-by-Piece/"><b>▶ 바로 플레이</b></a> · <a href="https://github.com/hyuck121212/Piece-by-Piece/releases/latest">Android APK</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-web.mp4">웹 시연 영상 (105초)</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-phone.mp4">휴대폰 화면 시연 영상 (71초)</a></p>
 
 ![100조각으로 자른 '가나가와 해변의 높은 파도'를 절반쯤 맞춘 화면](docs/media/web-play.jpg)
 
@@ -26,7 +26,7 @@
 
 <p align="center"><img src="docs/media/phone-home.jpg" width="30%" alt="휴대폰 첫 화면"> <img src="docs/media/phone-setup.jpg" width="30%" alt="휴대폰 설정 화면"> <img src="docs/media/phone-play.jpg" width="30%" alt="휴대폰 플레이 화면"></p>
 
-영상은 1.0.0에서 실제 게임의 화면과 소리를 함께 녹화한 것이라 챌린지와 상점은 나오지 않습니다. 플레이는 자동화 스크립트가 마우스·터치 입력을 보내서 했습니다. 커서, 자막, 휴대폰 테두리만 덧붙였습니다. 휴대폰 영상은 실제 기기가 아니라 **휴대폰 크기의 Chrome**에서 녹화했습니다. 절반쯤 맞춘 스크린샷은 촬영용 스크립트가 게임의 결합 규칙으로 조각을 채운 화면입니다.
+영상은 1.1.0의 실제 게임 화면과 소리를 함께 녹화한 것입니다. 0코인에서 시작해 추천 사진으로 한 판을 맞추고, 받은 코인으로 상점에서 벚꽃잎을 산 뒤 오늘의 챌린지에 도전합니다. 순위에 나오는 '친구 A', '친구 B'의 기록은 시연용으로 만든 것입니다. 플레이는 자동화 스크립트가 마우스·터치 입력을 보내서 했습니다. 커서, 자막, 휴대폰 테두리만 덧붙였습니다. 휴대폰 영상은 실제 기기가 아니라 **휴대폰 크기의 Chrome**에서 녹화했습니다. 절반쯤 맞춘 스크린샷은 촬영용 스크립트가 게임의 결합 규칙으로 조각을 채운 화면입니다.
 
 ## 기능
 

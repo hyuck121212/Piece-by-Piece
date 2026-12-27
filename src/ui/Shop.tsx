@@ -48,7 +48,7 @@ export function Shop() {
     if (!p) return;
     p.setOptions({ ...tableLook(i.slot === 'cloth' ? (i.kind as Cloth) : (w.on.cloth as Cloth), s.table), joinFx: (i.slot === 'join' ? i.kind : i.slot === 'trail' ? 'none' : w.on.join) as JoinFx, trailFx: (i.slot === 'trail' ? i.kind : 'none') as TrailFx });
     if (i.slot === 'cloth') return;
-    const n = count.current++; void p.demo(5).then(() => audio.play((i.slot === 'click' ? (i.kind === 'wood' ? 'join' : i.kind) : w.on.click === 'wood' ? 'join' : w.on.click) as Sound, { tone: n % 5 }));
+    const n = count.current++; void p.demo(5).then((shown) => shown && audio.play((i.slot === 'click' ? (i.kind === 'wood' ? 'join' : i.kind) : w.on.click === 'wood' ? 'join' : w.on.click) as Sound, { tone: n % 5 }));
   };
   useEffect(() => {
     let dead = false, p: Play | null = null, ro: ResizeObserver | null = null;
@@ -66,11 +66,11 @@ export function Shop() {
 
   const list = ITEMS.filter((i) => i.slot === slot && (!i.secret || allFriends())), has = owns(pick), on = w.on[pick.slot] === pick.kind && has;
   const get = () => { if (has) { wear(pick); audio.play('join'); } else if (buy(pick)) { audio.play('coin'); setTimeout(() => audio.play('reward'), 160); preview(pick); } };
-  return <main className="page shop"><div className="shop-top"><div className="try" ref={box}><canvas ref={cv} /></div>
+  return <main className="page shop"><div className="shop-head"><div className="shop-top"><div className="try" ref={box}><canvas ref={cv} /></div>
     <div className="pick"><h1>{itemName(pick)}</h1><p className="note">{t(`s_${pick.slot}` as Key)}</p>
       <div className="row"><Btn kind="main" className="big" disabled={on || (!has && w.coins < pick.price)} silent onClick={get}>{on ? t('wearing') : has ? t('wear') : <><Coins n={pick.price} /> {t('buy')}</>}</Btn><Btn icon="play" onClick={() => preview(pick)}>{t('preview2')}</Btn></div>
       {!has && w.coins < pick.price && <p className="note">{t('needMore', { n: (pick.price - w.coins).toLocaleString() })}</p>}{s.calm && pick.slot !== 'click' && pick.slot !== 'cloth' && <p className="note">{t('calmNote')}</p>}</div></div>
-    <Seg<Slot> label={t('shop')} value={slot} list={SLOTS.map((k) => [k, t(`slot_${k}` as Key)])} onChange={(k) => { setSlot(k); const i = ITEMS.find((x) => x.slot === k && x.kind === w.on[k])!; setPick(i); preview(i); }} />
+    <Seg<Slot> label={t('shop')} value={slot} list={SLOTS.map((k) => [k, t(`slot_${k}` as Key)])} onChange={(k) => { setSlot(k); const i = ITEMS.find((x) => x.slot === k && x.kind === w.on[k])!; setPick(i); preview(i); }} /></div>
     <div className="goods">{list.map((i) => { const o = owns(i), worn = o && w.on[i.slot] === i.kind; return <button type="button" key={i.id} data-item={i.id} className={`${pick.id === i.id ? 'sel' : ''} ${worn ? 'worn' : ''}`} aria-pressed={pick.id === i.id} onClick={() => { setPick(i); preview(i); }}>
       <span className="shot2">{pics[i.id] ? <img src={pics[i.id]} alt="" /> : i.slot === 'click' ? <Icon n="sound" s={40} /> : i.kind === 'none' ? <Icon n="x" s={34} /> : null}</span><b>{itemName(i)}</b><small>{worn ? t('wearing') : o ? t('owned') : <Coins n={i.price} />}</small></button>; })}</div>
     <p className="note">{t('earnNote')}</p>

@@ -64,11 +64,11 @@ type Panel = null | 'menu' | 'send' | 'restart' | 'time';
 
 export function PlayScreen({ game, pic, onLeave, onAgain, onArt, onChallenge, onRanking, toast }: { game: SavedGame; pic: Picture; onLeave: () => void; onAgain: (g: SavedGame) => void; onArt: (id: string) => void; onChallenge: (day: string, l: Level) => void; onRanking: (day: string, l: Level) => void; toast: (s: string) => void }) {
   const s = useSettings(), canvas = useRef<HTMLCanvasElement>(null), root = useRef<HTMLDivElement>(null), safe = useRef<HTMLDivElement>(null);
-  const play = useRef<Play | null>(null), rec = useRef<SavedGame>(game), saver = useRef(0);
+  const play = useRef<Play | null>(null), rec = useRef<SavedGame>(game), saver = useRef(0), dropped = useRef(false);
   const [ready, setReady] = useState(false), [panel, setPanel] = useState<Panel>(null), [ref, setRef] = useState(false), [, bump] = useState(0), [pct, setPct] = useState(game.progress), [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<{ f: Finished; best: boolean; medals: string[]; pay: Reward; next: Art; sent?: { rank: number; players: number } | null } | null>(null), [showDone, setShowDone] = useState(false), [compare, setCompare] = useState(false), [split, setSplit] = useState(50), [audit, setAudit] = useState<Audit | null>(null);
   const handle = useRef<HTMLDivElement>(null), loupe = useRef<HTMLDivElement>(null), time = useRef<HTMLSpanElement>(null), orig = useRef<HTMLDivElement>(null), noLimit = useRef(false), hold = useRef(false);
-  const w = useWallet(), [friend, setFriend] = useState<{ k: Friend; x: number; y: number; got?: boolean } | null>(null), [showing, setShowing] = useState(false), friendTimer = useRef(0), secret = useRef(game.level ? null : hidden(game.id, game.options.count, pic.id));
+  const w = useWallet(), [friend, setFriend] = useState<{ k: Friend; x: number; y: number; got?: boolean } | null>(null), [showing, setShowing] = useState(false), friendTimer = useRef(0), secret = useRef(game.level ? null : hidden(game.id, game.options.count, !!ART.find((a) => `art:${a.id}` === pic.id)?.themes.includes('sea')));
   const url = useUrl(pic.blob), o = game.options, turn = o.rotation !== 'none';
 
   const layout = useCallback(() => {
@@ -159,7 +159,7 @@ export function PlayScreen({ game, pic, onLeave, onAgain, onArt, onChallenge, on
     const bye = () => save(true);
     const ro = new ResizeObserver(layout); ro.observe(root.current!);
     document.addEventListener('visibilitychange', hide); addEventListener('pagehide', bye);
-    return () => { dead = true; ro.disconnect(); document.removeEventListener('visibilitychange', hide); removeEventListener('pagehide', bye); clearTimeout(saver.current); clearTimeout(friendTimer.current); p?.dispose(); if (play.current === p) play.current = null; };
+    return () => { if (!dropped.current && play.current) save(true); /* left with the browser's own back button */ dead = true; ro.disconnect(); document.removeEventListener('visibilitychange', hide); removeEventListener('pagehide', bye); clearTimeout(saver.current); clearTimeout(friendTimer.current); p?.dispose(); if (play.current === p) play.current = null; };
   }, []);
 
   useEffect(() => { const p = play.current; if (!p) return; p.setOptions({ ...optionsOf(rec.current, s), guide: rec.current.options.guide }); layout(); }, [s, ready, w.on]);
@@ -233,7 +233,7 @@ export function PlayScreen({ game, pic, onLeave, onAgain, onArt, onChallenge, on
       {!game.level && <div className="field"><h3>{t('tolerance')}</h3><Seg label={t('tolerance')} value={rec.current.options.tolerance} list={[['strict', t('tStrict')], ['normal', t('tNormal')], ['loose', t('tLoose')]]} onChange={(v) => { rec.current = { ...rec.current, options: { ...rec.current.options, tolerance: v } }; p.setOptions({ tolerance: v }); save(); bump((n) => n + 1); }} /></div>}
       <SoundFields /><div className="items">{!native && document.fullscreenEnabled && <button type="button" className="item" onClick={act(full)}><Icon n="full" /><b>{t('fullscreen')}</b></button>}{!game.level && <button type="button" className="item" onClick={() => { save(true); setPanel('send'); }}><Icon n="send" /><b>{t('sharePuzzle')}</b></button>}<button type="button" className="item" onClick={() => setPanel('restart')}><Icon n="again" /><b>{t(game.level ? 'chRestart' : 'restart')}</b></button><button type="button" className="item" onClick={() => void leave()}><Icon n="home" /><b>{t('leave')}</b></button></div></Sheet>}
     {panel === 'send' && <SendSheet g={rec.current} pic={pic} toast={toast} onClose={() => setPanel(null)} />}
-    {panel === 'restart' && <Ask text={t(game.level ? 'chRestartAsk' : 'restartAsk')} yes={t('restartYes')} onNo={() => setPanel(null)} onYes={async () => { if (!done) await session.drop('games', game.id).catch(() => {}); onAgain(rec.current); }} />}
+    {panel === 'restart' && <Ask text={t(game.level ? 'chRestartAsk' : 'restartAsk')} yes={t('restartYes')} onNo={() => setPanel(null)} onYes={async () => { dropped.current = true; if (!done) await session.drop('games', game.id).catch(() => {}); onAgain(rec.current); }} />}
     {panel === 'time' && <Sheet title={t('timeUp')} onClose={() => setPanel(null)}><p className="ask">{t('timeUpNote', { p: Math.floor(pct * 100) })}</p><div className="row end"><Btn onClick={() => setPanel('restart')}>{t('restartYes')}</Btn><Btn kind="main" onClick={() => setPanel(null)}>{t('keepGoing')}</Btn></div></Sheet>}
     {done && showing && !compare && <Finale kind={finaleFx()} seconds={8} hole={() => play.current?.boardRect() ?? null} onEnd={() => setShowing(false)} />}
     {done && showDone && <aside className="result"><h1>{t('solved')}</h1><p className="sub">{game.level ? `${t('challenge')} · ${levelName(game.level)}` : game.name} · {t('pieces', { n: o.count })}{done.best && <em>{t('newBest')}</em>}</p>
