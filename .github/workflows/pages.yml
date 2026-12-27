@@ -13,7 +13,9 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - run: npm test
+      # Repository variable, only set once the ranking server exists (docs/RANKING.md).
       - run: npm run build
+        env: { VITE_RANK_URL: '${{ vars.RANK_URL }}' }
       # The demo videos are served from the site, not packed into the offline cache or the app.
       - run: cp -r docs/media dist/media
       - uses: actions/upload-pages-artifact@v4

@@ -53,6 +53,11 @@ Chrome, AMD Radeon 680M. 재현: `npx vite --port 5199` 후 `node bench/spike.mj
 - 벚꽃잎을 120에서 80코인으로 내렸다. 첫 판을 마치면 하나는 살 수 있다.
 - 시연 영상을 1.1.0으로 새로 녹화했다. 순위의 친구 기록은 시연용이다.
 
+## 17차 1.1.1: 다른 브라우저
+- `BROWSER=edge`, `BROWSER=webkit`으로 같은 브라우저 시험을 돌릴 수 있다. 찾은 것과 결과는 `docs/REPORT.md`.
+- 사파리 개인 정보 보호 창은 IndexedDB에 Blob을 저장하지 못한다. 저장이 실패하면 섬네일 없이 다시 저장한다.
+- 순위 서버 주소는 저장소 변수 `RANK_URL`로 사이트 빌드에 들어간다.
+
 ## 남은 일
 - 순위 서버를 쓸지 결정
 - 실제 Android 기기 또는 에뮬레이터 시험, Mac에서 iOS 빌드, Firefox 시험

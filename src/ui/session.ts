@@ -34,13 +34,19 @@ async function keepPicture(p: Picture) {
 
 export async function saveGame(g: db.SavedGame): Promise<db.StoreError | null> {
   memGames.set(g.id, g);
-  try { await db.putGame(g); storeError = null; } catch (e) { storeError = db.errorKind(e); }
+  try { await db.putGame(g); storeError = null; } catch (e) {
+    storeError = db.errorKind(e);
+    // Private windows of Safari store no pictures at all: keep the progress without its thumbnail.
+    if (g.snap) try { await db.putGame({ ...g, snap: undefined }); storeError = null; } catch (x) { storeError = db.errorKind(x); }
+  }
   return storeError;
 }
 export async function loadGame(id: string) { return memGames.get(id) ?? (await db.getGame(id).catch(() => undefined)); }
 export async function games() {
   const l = await db.listGames().catch(() => [] as db.SavedGame[]);
-  for (const g of memGames.values()) if (!l.some((x) => x.id === g.id)) l.push(g);
+  // what this page knows is never older than what was stored
+  for (const g of memGames.values()) { const i = l.findIndex((x) => x.id === g.id); if (i < 0) l.push(g); else if (g.rev >= l[i].rev) l[i] = g; }
+  l.sort((a, b) => b.updatedAt - a.updatedAt);
   return l;
 }
 export async function finished() {

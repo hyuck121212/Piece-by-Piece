@@ -68,9 +68,18 @@ export async function openPicture(file: Blob, name: string, step: Step = () => {
       bmp = await decode(blob);
     } catch { throw new PictureError('broken'); }
   }
+  if (undecoded(bmp, type)) { bmp.close(); throw new PictureError('broken'); }
   if (Math.min(bmp.width, bmp.height) < 32) { bmp.close(); throw new PictureError('small'); }
   step(1, 'ready');
   return { pic: { id: crypto.randomUUID(), name: name.replace(/\.[^.]+$/, '').slice(0, 80) || 'Photo', blob, w: bmp.width, h: bmp.height, source: 'user' }, bmp };
+}
+
+/** Safari hands out an empty picture for a file that breaks off, instead of refusing it. */
+function undecoded(bmp: ImageBitmap, type: PicType): boolean {
+  const c = document.createElement('canvas'); c.width = c.height = 16;
+  const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(bmp, 0, 0, 16, 16);
+  const a = g.getImageData(0, 0, 16, 16).data.filter((_, i) => i % 4 === 3);
+  return type === 'jpeg' ? a.some((x) => x < 250) : a.every((x) => x === 0);
 }
 
 /** Applies the EXIF direction, and leaves every pixel as it is. */

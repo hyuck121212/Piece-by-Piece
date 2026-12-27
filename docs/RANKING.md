@@ -19,7 +19,7 @@ npx wrangler secret put SECRET                  # 길고 무작위인 글자
 npx wrangler deploy
 ```
 
-그다음 `VITE_RANK_URL=https://…workers.dev`로 게임을 빌드합니다. 이 값이 있을 때만 보안 정책에 그 주소가 추가됩니다.
+그다음 GitHub 저장소의 Settings → Secrets and variables → Actions → Variables에 `RANK_URL`을 만들고 `https://…workers.dev` 주소를 넣은 뒤, Actions에서 "Test and publish"를 다시 실행합니다. APK에도 넣으려면 `VITE_RANK_URL=https://…workers.dev`로 빌드합니다. 이 값이 있을 때만 보안 정책에 그 주소가 추가됩니다.
 
 ### 저장하는 것
 날짜, 단계, 순위에 적은 이름, 시간, 이동 횟수, 등록 시각, 그리고 기기가 만든 무작위 열쇠의 해시. 사진, 메일, 접속 주소는 저장하지 않습니다. "전체 순위에 참여"를 켠 사람의 기록만 보내고, "내 기록 지우기"로 지울 수 있으며, 60일이 지나면 자동으로 지웁니다.
