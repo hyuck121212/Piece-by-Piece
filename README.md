@@ -1,6 +1,6 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo.svg" width="420" alt="Piece by Piece"></picture></p>
 <p align="center"><b>내 사진으로 만드는 진짜 직소 퍼즐</b><br>사진을 고르면 매번 새로운 모양으로 잘라 섞고, 다 맞추면 원본이 그대로 돌아옵니다.</p>
-<p align="center"><a href="https://hyuck121212.github.io/Piece-by-Piece/"><b>▶ 바로 플레이</b></a> · <a href="https://github.com/hyuck121212/Piece-by-Piece/releases/latest">Android APK</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-web.mp4">웹 시연 영상 (73초)</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-phone.mp4">휴대폰 화면 시연 영상 (53초)</a></p>
+<p align="center"><a href="https://hyuck121212.github.io/Piece-by-Piece/"><b>▶ 바로 플레이</b></a> · <a href="https://github.com/hyuck121212/Piece-by-Piece/releases/latest">Android APK</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-web.mp4">웹 시연 영상 (73초)</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-phone.mp4">휴대폰 화면 시연 영상 (52초)</a></p>
 
 ![100조각으로 자른 '가나가와 해변의 높은 파도'를 절반쯤 맞춘 화면](docs/media/web-play.jpg)
 
