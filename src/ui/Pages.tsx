@@ -9,6 +9,9 @@ import { GameCard } from './Home.tsx';
 import { t, type Key, type Lang } from './i18n.ts';
 import * as session from './session.ts';
 import { buzz, setSettings, useSettings } from './store.ts';
+import { wipeRank } from '../net/rank.ts';
+import { Critter } from './Critter.tsx';
+import { FRIENDS, useWallet, wipeWallet } from './wallet.ts';
 
 function Frame({ f, onOpen, onDelete }: { f: Finished; onOpen: () => void; onDelete: () => void }) {
   const [pic, setPic] = useState<Picture>(), art = f.pictureId.startsWith('art:') ? artUrl(f.pictureId.slice(4), true) : undefined;
@@ -27,14 +30,16 @@ export function Library({ onResume, onAgain }: { onResume: (id: string) => void;
 }
 
 export function Records() {
-  const [f, setF] = useState<Finished[]>([]);
+  const [f, setF] = useState<Finished[]>([]), w = useWallet(), met = FRIENDS.filter((k) => w.friends[k]).length;
   useEffect(() => { void session.finished().then(setF); }, []);
   const names: Record<number, Key> = { 9: 'd9', 25: 'd25', 64: 'd64', 100: 'd100', 256: 'd256', 500: 'd500' }, ms = f.reduce((s, x) => s + x.stats.ms, 0), list = achievements(f);
   return <main className="page records"><h1>{t('totals')}</h1>
     <div className="totals"><p><b>{f.length}</b>{t('totalSolved')}</p><p><b>{f.reduce((s, x) => s + x.count, 0).toLocaleString()}</b>{t('totalPieces')}</p><p><b>{clock(ms)}</b>{t('totalTime')}</p></div>
     <h1>{t('bests')}</h1><table><thead><tr><th>{t('setupTitle')}</th><th>{t('noRot')}</th><th>{t('withRot')}</th></tr></thead><tbody>{LEVELS.map((n) => <tr key={n}><th>{t(names[n])}<small>{t('pieces', { n })}</small></th>{[false, true].map((r) => { const b = best(f, n, r); return <td key={String(r)}>{b ? <b>{clock(b.stats.ms)}</b> : <i>–</i>}</td>; })}</tr>)}</tbody></table>
+    <h1>{t('friends')} <small>{met} / {FRIENDS.length}</small></h1><p className="note">{t(met === FRIENDS.length ? 'friendsAll' : 'friendsNote')}</p>
+    <ul className="friends">{FRIENDS.map((k) => { const n = w.friends[k] ?? 0; return <li key={k} className={n ? 'got' : ''}><Critter k={k} s={76} known={n > 0} /><b>{n ? t(`f_${k}` as Key) : '???'}</b><small>{n ? t('metN', { n }) : t(`f_${k}H` as Key)}</small></li>; })}</ul>
     <h1>{t('achievements')} <small>{list.filter((a) => a.got).length} / {list.length}</small></h1>
-    <ul className="medals">{list.map((a) => <li key={a.id} className={a.got ? 'got' : ''}><span className="medal">{a.got ? <Icon n="check" /> : <em>{a.need > 1 ? `${a.have}/${a.need}` : ''}</em>}</span><span><b>{t(`a_${a.id}` as Key)}</b><small>{t(`a_${a.id}D` as Key)}</small></span></li>)}</ul></main>;
+    <ul className="medals">{list.map((a) => <li key={a.id} className={a.got ? 'got' : ''}><span className="medal">{a.got ? <Icon n="check" /> : <em>{a.need > 1 ? `${a.have}/${a.need}` : ''}</em>}</span><span><b>{a.secret && !a.got ? '???' : t(`a_${a.id}` as Key)}</b><small>{a.secret && !a.got ? t('secretNote') : t(`a_${a.id}D` as Key)}</small></span></li>)}</ul></main>;
 }
 
 export function SoundFields() {
@@ -56,5 +61,5 @@ export function Settings({ install }: { install: (() => void) | null }) {
     <section><h1>{t('data')}</h1><p className="note">{t('dataNote')}</p>{u !== null && <p className="note">{t('used', { u: bytes(u) })}</p>}<Btn icon="trash" kind="danger" onClick={() => setAsk(true)}>{t('wipe')}</Btn></section>
     {install && <section><Btn icon="down" kind="main" onClick={install}>{t('install')}</Btn></section>}
     <section><h1>{t('about')}</h1><p className="note">{t('aboutNote')}</p><p className="note"><a href="./licenses.txt" target="_blank" rel="noreferrer">{t('licenses')}</a></p></section>
-    {ask && <Ask text={t('wipeAsk')} yes={t('wipe')} onNo={() => setAsk(false)} onYes={async () => { await session.wipeAll(); setAsk(false); }} />}</main>;
+    {ask && <Ask text={t('wipeAsk')} yes={t('wipe')} onNo={() => setAsk(false)} onYes={async () => { await session.wipeAll(); wipeWallet(); wipeRank(); setAsk(false); }} />}</main>;
 }

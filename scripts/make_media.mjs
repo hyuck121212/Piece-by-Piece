@@ -16,6 +16,11 @@ await Promise.all([
   (async () => { const p = await open(false, { theme: 'dark' }); await start(p, 'cypresses', 256, '없음'); await begin(p); await solve(p, 0.5); await shot(p, 'web-dark'); })(),
   (async () => { const p = await open(true); await shot(p, 'phone-home'); await start(p, 'pitcher', 48); await shot(p, 'phone-setup'); await begin(p); await solve(p, 0.6); await shot(p, 'phone-play'); })(),
 ]);
+{ // the photo window, the shop and the challenge, one after another
+  const p = await open(false); await p.getByRole('button', { name: '사진 고르기' }).click(); await p.locator('dialog [data-theme-id=animals]').click(); await p.waitForTimeout(900); await shot(p, 'web-photos');
+  await p.goto(URL_ + '#/challenge'); await p.reload(); await p.waitForTimeout(900); await shot(p, 'web-challenge');
+  await p.goto(URL_ + '#/shop'); await p.reload(); await p.waitForFunction(() => document.querySelectorAll('.goods img').length > 5); await p.waitForTimeout(1200); await p.click('[data-item="join:galaxy"]'); await p.waitForTimeout(1250); await shot(p, 'web-shop');
+}
 // logo and link preview
 const font = readFileSync('public/fonts/jua.woff2').toString('base64'), face = `@font-face{font-family:J;src:url(data:font/woff2;base64,${font})}`;
 const logo = (ink, dark) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 330 64" width="660" height="128"><style>${face}</style><g>${mark(dark)}</g><text x="72" y="45" font-family="J,'Jua',sans-serif" font-size="38" fill="${ink}">Piece by Piece</text></svg>`;

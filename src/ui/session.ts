@@ -5,6 +5,7 @@ import { packPuzzle, unpackPuzzle } from '../core/serialize.ts';
 import { decode, thumbnail, type Picture } from '../image/picture.ts';
 import * as db from '../storage/db.ts';
 import { cleanOptions, type PbpContent } from '../storage/pbpfile.ts';
+import type { Level } from '../core/challenge.ts';
 import { ART, artTitle, artUrl } from './art.ts';
 import { getLang } from './i18n.ts';
 
@@ -55,11 +56,12 @@ export async function complete(g: db.SavedGame, f: db.Finished) {
 export async function wipeAll() { memGames.clear(); memPics.clear(); memDone.clear(); await db.wipe().catch(() => {}); }
 
 /** Every call cuts the picture anew. Only the puzzle of the day uses a fixed cut. */
-export async function newGame(pic: Picture, options: db.GameOptions, daily?: string): Promise<db.SavedGame> {
-  const pz = generatePuzzle(options.count, pic.w / pic.h, options.shape, options.complexity, daily ? textRng(`daily ${daily}`) : freshRng());
-  return store(pic, { name: pic.name, options, puzzle: packPuzzle(pz), board: new Game(pz).state(), stats: { moves: 0, turns: 0, joins: 0, hints: 0, ms: 0 }, daily, progress: 0 });
+export interface Extra { daily?: string; level?: Level; ticket?: string }
+export async function newGame(pic: Picture, options: db.GameOptions, x: Extra = {}): Promise<db.SavedGame> {
+  const pz = generatePuzzle(options.count, pic.w / pic.h, options.shape, options.complexity, x.daily ? textRng(`daily ${x.daily} ${x.level}`) : freshRng());
+  return store(pic, { name: pic.name, options, puzzle: packPuzzle(pz), board: new Game(pz).state(), stats: { moves: 0, turns: 0, joins: 0, hints: 0, ms: 0 }, ...x, progress: 0 });
 }
-async function store(pic: Picture, g: Pick<db.SavedGame, 'name' | 'options' | 'puzzle' | 'board' | 'stats' | 'daily' | 'progress'>) {
+async function store(pic: Picture, g: Pick<db.SavedGame, 'name' | 'options' | 'puzzle' | 'board' | 'stats' | 'daily' | 'level' | 'ticket' | 'progress'>) {
   const now = Date.now(), rec: db.SavedGame = { ...g, id: crypto.randomUUID(), pictureId: pic.id, createdAt: now, updatedAt: now, rev: 1, trayOpen: g.options.start === 'tray' };
   try { await keepPicture(pic); } catch (e) { storeError = db.errorKind(e); }
   await saveGame(rec);

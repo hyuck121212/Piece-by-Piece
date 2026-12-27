@@ -1,10 +1,14 @@
 import type { Puzzle } from '../core/puzzle.ts';
 import { compareImages, type ImageDiff } from '../core/metrics.ts';
+import { Fx } from './fx.ts';
 import { buildMesh, STRIDE, type Mesh } from './mesh.ts';
 
 export interface Camera { x: number; y: number; zoom: number }
 export interface TrayBox { x: number; y: number; w: number; h: number; radius: number }
+/** What the table is covered with; the numbers are used in the shader. */
+export const CLOTHS = ['plain', 'wood', 'picnic', 'sea', 'marble', 'night'] as const;
 export interface Look {
+  cloth: number;
   table: [number, number, number];
   dark: boolean;
   accent: [number, number, number];
@@ -92,15 +96,41 @@ const QUAD_VS = `#version 300 es
 void main(){ vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); gl_Position=vec4(p*2.-1.,0.,1.); }`;
 const TABLE_FS = `#version 300 es
 precision highp float; uniform sampler2D u_img;
-uniform vec2 u_res; uniform float u_dpr; uniform vec3 u_cam; uniform vec2 u_size; uniform vec3 u_table; uniform float u_dark,u_guide,u_board; uniform vec2 u_org;
+uniform vec2 u_res; uniform float u_dpr; uniform vec3 u_cam; uniform vec2 u_size; uniform vec3 u_table; uniform float u_dark,u_guide,u_board; uniform vec2 u_org; uniform int u_cloth;
 out vec4 o;
 float h(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float n(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
+float fbm(vec2 p){ return n(p)*.55+n(p*2.1+7.)*.28+n(p*4.3+19.)*.17; }
+/** Covers lie on the table: they move and grow with the board. Contrast stays low so that pieces stand out. */
+vec3 cover(vec2 w,vec3 t,float px){
+  float k=u_dark>.5?1.35:1.; vec3 c=t;
+  if(u_cloth==1){ // planks
+    float r=floor(w.y/190.),s=h(vec2(r,3.)),x=w.x+s*900.; float id=floor(x/980.); vec2 q=vec2(x,w.y+r*37.+id*71.);
+    float g=fbm(q*vec2(.0035,.045)+s*9.),rings=sin((q.y*.09+fbm(q*vec2(.0018,.012))*15.)*1.6);
+    c*=.86+.22*h(vec2(r,id))+k*.16*(g-.5)+.035*rings; c+=.018*(n(q*vec2(.03,.7))-.5);
+    float gap=min(min(mod(w.y,190.),190.-mod(w.y,190.)),min(mod(x,980.),980.-mod(x,980.))); c*=1.-.42*smoothstep(3.+px,1.,gap); c+=.03*smoothstep(3.,0.,abs(gap-5.));
+  } else if(u_cloth==2){ // gingham
+    vec2 m=smoothstep(vec2(-px),vec2(px),abs(fract(w/170.)-.5)*170.-42.5); vec3 red=u_dark>.5?vec3(.40,.15,.15):vec3(.86,.47,.43);
+    c=mix(c,red,(m.x+m.y)*.5*.62); c*=.975+.05*step(.5,fract((w.x+w.y)/9.+m.x*.5))*smoothstep(3.,.8,px);
+  } else if(u_cloth==3){ // shallow water
+    vec2 q=w*.0042; float a=0.; for(int i=0;i<3;i++){ q+=vec2(sin(q.y*1.7+float(i)*2.1),cos(q.x*1.6+float(i)))*.55; a+=pow(1.-abs(sin(q.x*1.3+q.y*.9+float(i))),5.); }
+    c*=.93+.10*fbm(w*.0016); c+=vec3(.75,.95,1.)*a*.075*(u_dark>.5?.55:1.);
+  } else if(u_cloth==4){ // marble
+    vec2 q=w*.0016; float f=fbm(q+fbm(q*1.7)*1.6); float v=pow(1.-abs(sin((q.x*.8+q.y*1.3+f*3.4)*2.2)),16.),z=pow(1.-abs(sin((q.x*1.9-q.y*.7+f*4.6)*1.9)),30.);
+    c*=.95+.09*f; c=mix(c,u_dark>.5?vec3(.78,.66,.42):vec3(.55,.57,.60),v*.30+z*.22);
+  } else if(u_cloth==5){ // night sky
+    float f=fbm(w*.0011),b=smoothstep(.42,.75,fbm(w*vec2(.0009,.0017)+vec2(w.y*.0006,4.)));
+    c+=vec3(.16,.10,.26)*b*.8+vec3(.02,.07,.13)*f;
+    for(int i=0;i<2;i++){ float s=i==0?74.:151.; vec2 g=w/s,id=floor(g); float r=h(id+float(i)*17.); vec2 at=vec2(h(id+3.),h(id+8.))*.7+.15; float d=length(fract(g)-at)*s; c+=vec3(1.,.96,.88)*step(.45,r)*smoothstep(2.2+3.*r+px,.4,d)*(.25+.6*r*r); }
+  }
+  return c;
+}
 float box(vec2 p,vec2 c,vec2 b,float r){ vec2 d=abs(p-c)-b+r; return length(max(d,0.))+min(max(d.x,d.y),0.)-r; }
 void main(){
   vec2 px=vec2(gl_FragCoord.x-u_org.x,u_org.y-gl_FragCoord.y)/u_dpr;
   vec2 w=(px-u_cam.xy)/u_cam.z;
   vec2 q=px/(u_res/u_dpr)-.5;
-  vec3 c=u_table*(1.-dot(q,q)*(.16+.22*u_dark));
+  vec3 c=(u_cloth==0?u_table:cover(w,u_table,1./u_cam.z))*(1.-dot(q,q)*(.16+.22*u_dark));
   // brushed felt: two scales of noise fixed to the screen, too faint to compete with the picture
   c+=(h(floor(px*1.5))-.5)*.014+(h(floor(px/vec2(9.,1.2)))-.5)*.008;
   float d=box(w,u_size*.5,u_size*.5,0.)*u_cam.z;
@@ -142,6 +172,7 @@ export class Renderer {
   drawn = { units: 0, calls: 0, skipped: 0 };
   onRestore: () => void = () => {};
   lost = false;
+  fx!: Fx;
   private pz!: Puzzle;
   private img: ImageBitmap | null = null;
   private progs!: Record<'piece' | 'table' | 'panel' | 'audit', { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }>;
@@ -204,6 +235,7 @@ export class Renderer {
     this.vao = gl.createVertexArray()!; this.blank = gl.createVertexArray()!;
     this.vbo = gl.createBuffer()!; this.pieceIbo = gl.createBuffer()!; this.baseIbo = gl.createBuffer()!;
     this.tex = gl.createTexture()!; this.dataTex = gl.createTexture()!; this.edgeTex = gl.createTexture()!;
+    if (this.fx) this.fx.init(gl); else this.fx = new Fx(gl);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 
@@ -360,7 +392,7 @@ export class Renderer {
     gl.uniform2f(u.u_org, orgX, orgY);
     gl.uniform3f(u.u_cam, cam.x, cam.y, cam.zoom); gl.uniform2f(u.u_size, this.pz.w, this.pz.h);
     gl.uniform3fv(u.u_table, look.table); gl.uniform1f(u.u_dark, look.dark ? 1 : 0);
-    gl.uniform1f(u.u_guide, look.guide); gl.uniform1f(u.u_board, look.board);
+    gl.uniform1f(u.u_guide, look.guide); gl.uniform1f(u.u_board, look.board); gl.uniform1i(u.u_cloth, look.cloth);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -443,6 +475,7 @@ export class Renderer {
     }
     const h = held !== null ? this.live.get(held) : undefined;
     if (h) { gl.useProgram(this.progs.piece.p); gl.bindVertexArray(this.vao); this.body(h); }
+    if (this.fx.alive) this.fx.draw(cam, W, H);
     if (loupe) {
       const b = loupe.box, x = Math.round(b.x * D), y = Math.round((H - b.y - b.h) * D), w = Math.round(b.w * D), hh = Math.round(b.h * D);
       gl.enable(gl.SCISSOR_TEST); gl.scissor(x, y, w, hh); gl.viewport(x, y, w, hh);

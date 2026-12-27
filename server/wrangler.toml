@@ -1,0 +1,14 @@
+name = "piece-by-piece-rank"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+
+[vars]
+ORIGINS = "https://hyuck121212.github.io, https://localhost"
+
+[triggers]
+crons = ["17 18 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "piece-by-piece-rank"
+database_id = "여기에-만든-데이터베이스-번호"

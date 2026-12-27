@@ -3,7 +3,9 @@ import type { GameOptions } from '../storage/db.ts';
 import { cleanOptions } from '../storage/pbpfile.ts';
 import type { Volumes } from '../audio/audio.ts';
 import { audio } from '../audio/audio.ts';
+import { CLOTHS } from '../render/renderer.ts';
 import { setLang, type Lang } from './i18n.ts';
+import type { Cloth } from './wallet.ts';
 
 export interface Settings {
   lang: Lang; theme: 'auto' | 'light' | 'dark'; volumes: Volumes; haptics: boolean; calm: boolean; quality: 'high' | 'low'; table: number; touchAid: boolean; options: GameOptions; coached: boolean;
@@ -44,5 +46,12 @@ export const useSettings = () => useSyncExternalStore((f) => { subs.add(f); retu
 /** Table colours: [light theme, dark theme]. */
 export const TABLES: [string, string][] = [['#cfdad3', '#22302c'], ['#e4ddd0', '#2f2a24'], ['#c9d6e2', '#212b38'], ['#e2cfcf', '#352628'], ['#8fa79a', '#17221e'], ['#f4f4f1', '#141616']];
 export const rgb = (h: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as [number, number, number];
+
+const CLOTH_TINT: Record<Exclude<Cloth, 'plain'>, [string, string]> = { wood: ['#c9a57c', '#3d2d21'], picnic: ['#f4ece1', '#2d2624'], sea: ['#9ccad2', '#15394a'], marble: ['#e6e5e1', '#25282c'], night: ['#1f2745', '#10152b'] };
+/** Colours and cover of the table, as the renderer wants them. */
+export function tableLook(cloth: Cloth, colour: number): { table: [number, number, number]; dark: boolean; cloth: number } {
+  const d = isDark();
+  return cloth === 'plain' ? { table: rgb(TABLES[colour][d ? 1 : 0]), dark: d || colour === 4, cloth: 0 } : { table: rgb(CLOTH_TINT[cloth][d ? 1 : 0]), dark: d || cloth === 'night', cloth: CLOTHS.indexOf(cloth) };
+}
 
 export function buzz(p: number | number[]) { if (state.haptics) try { navigator.vibrate?.(p); } catch { /* unsupported */ } }

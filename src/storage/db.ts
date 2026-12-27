@@ -1,3 +1,4 @@
+import type { Level } from '../core/challenge.ts';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { BoardState, RotationMode } from '../core/game.ts';
 import type { Shape } from '../core/puzzle.ts';
@@ -15,9 +16,10 @@ export interface GameOptions {
 export interface SavedGame {
   id: string; pictureId: string; name: string; createdAt: number; updatedAt: number; rev: number;
   options: GameOptions; puzzle: PackedPuzzle; board: BoardState; stats: Stats; cam?: Camera; trayOpen: boolean; progress: number; snap?: Blob; daily?: string;
+  /** Set for the daily challenges, together with `daily`. */ level?: Level; ticket?: string;
 }
 export interface Finished {
-  id: string; pictureId: string; name: string; at: number; count: number; rotation: RotationMode; shape: Shape; mode: Mode; stats: Stats; daily?: string;
+  id: string; pictureId: string; name: string; at: number; count: number; rotation: RotationMode; shape: Shape; mode: Mode; stats: Stats; daily?: string; level?: Level;
 }
 interface Schema extends DBSchema {
   pictures: { key: string; value: Picture };

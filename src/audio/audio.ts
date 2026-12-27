@@ -83,7 +83,7 @@ export class GameAudio {
     s.playbackRate.value = name === 'complete' ? 1 : range(this.r, 0.965, 1.035);
     g.gain.value = (o.gain ?? 1) * range(this.r, 0.86, 1);
     s.connect(g); g.connect(this.fx);
-    if (name === 'join' || name === 'reward' || name === 'complete' || name === 'hint') { const w = c.createGain(); w.gain.value = 0.22; g.connect(w); w.connect(this.room); }
+    if (name === 'join' || name === 'glass' || name === 'bell' || name === 'water' || name === 'boom' || name === 'pop' || name === 'reward' || name === 'complete' || name === 'hint') { const w = c.createGain(); w.gain.value = 0.22; g.connect(w); w.connect(this.room); }
     // Start early by the output delay, so the click is heard when the pieces meet.
     const lag = (c.baseLatency || 0) + ((c as { outputLatency?: number }).outputLatency || 0);
     const at = c.currentTime + Math.max(0, (o.inMs ?? 0) / 1000 - lag);

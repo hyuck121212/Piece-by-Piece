@@ -5,7 +5,7 @@ from fontTools import subset
 from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 src, out = pathlib.Path(sys.argv[1]), pathlib.Path('public/fonts'); out.mkdir(parents=True, exist_ok=True)
-text = ''.join(p.read_text(encoding='utf-8') for p in pathlib.Path('src/ui').glob('*.ts*'))
+text = ''.join(p.read_text(encoding='utf-8') for p in [*pathlib.Path('src/ui').glob('*.ts*'), pathlib.Path('src/ui/photos.json')])
 chars = {c for c in text if ord(c) >= 32} | {chr(c) for c in range(32, 127)} | set('·×°–—‘’“”…₩©é')
 def make(font, name, family):
     o = subset.Options(); o.flavor = 'woff2'; o.layout_features = ['kern', 'liga', 'tnum', 'ccmp', 'locl', 'mark']; o.name_IDs = [0, 1, 2, 3, 4, 5, 6, 13, 14]

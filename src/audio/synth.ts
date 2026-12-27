@@ -5,9 +5,9 @@ import type { Rng } from '../core/rng.ts';
  * wooden and cardboard bodies ring) and shaped noise (how their surfaces rub).
  * No recordings are used.
  */
-export type Sound = 'pick' | 'drop' | 'rotate' | 'join' | 'reward' | 'hint' | 'complete' | 'tap' | 'screen' | 'scatter' | 'reveal' | 'tray';
-export const SOUNDS: Sound[] = ['pick', 'drop', 'rotate', 'join', 'reward', 'hint', 'complete', 'tap', 'screen', 'scatter', 'reveal', 'tray'];
-export const VARIANTS: Record<Sound, number> = { pick: 5, drop: 5, rotate: 4, join: 7, reward: 4, hint: 2, complete: 1, tap: 3, screen: 2, scatter: 2, reveal: 1, tray: 4 };
+export type Sound = 'pick' | 'drop' | 'rotate' | 'join' | 'reward' | 'hint' | 'complete' | 'tap' | 'screen' | 'scatter' | 'reveal' | 'tray' | 'glass' | 'water' | 'arcade' | 'bell' | 'coin' | 'pop' | 'boom';
+export const SOUNDS: Sound[] = ['pick', 'drop', 'rotate', 'join', 'reward', 'hint', 'complete', 'tap', 'screen', 'scatter', 'reveal', 'tray', 'glass', 'water', 'arcade', 'bell', 'coin', 'pop', 'boom'];
+export const VARIANTS: Record<Sound, number> = { pick: 5, drop: 5, rotate: 4, join: 7, reward: 4, hint: 2, complete: 1, tap: 3, screen: 2, scatter: 2, reveal: 1, tray: 4, glass: 7, water: 7, arcade: 7, bell: 7, coin: 4, pop: 2, boom: 4 };
 
 const TAU = Math.PI * 2;
 
@@ -29,6 +29,11 @@ class Tape {
       const env = u < peak ? Math.sin((u / peak) * Math.PI * 0.5) ** 2 : Math.cos(((u - peak) / (1 - peak)) * Math.PI * 0.5) ** 2;
       d[s + i] += bp * amp * env;
     }
+  }
+  /** A tone whose pitch glides, as in a water drop or an old game console. */
+  glide(at: number, hz0: number, hz1: number, len: number, amp: number, shape: 'sine' | 'square' = 'sine') {
+    const { d, sr } = this, s = Math.floor(at * sr), n = Math.min(d.length - s, Math.floor(len * sr)); let ph = 0;
+    for (let i = 0; i < n; i++) { const u = i / n; ph += (TAU * hz0 * (hz1 / hz0) ** u) / sr; const w = Math.sin(ph); d[s + i] += amp * (shape === 'sine' ? w : Math.tanh(w * 5) * 0.6) * Math.min(1, i / (sr * 0.003)) * (1 - u) ** 1.5; }
   }
   /** Softly struck wooden bar, like a kalimba or a felt-covered marimba. */
   bar(at: number, hz: number, amp: number, decay = 0.42) {
@@ -78,6 +83,14 @@ export function render(name: Sound, variant: number, sr: number, r: Rng): Float3
       [G[7], G[5] * 1.5, G[5] * 2].forEach((hz, i) => t.bar(1.02 + i * 0.16, hz, 0.24, 0.6));
       return t.done(0.6, 0.6);
     }
+    // Join sounds from the shop. The variant is the step of the scale, so quick joins climb upwards.
+    case 'glass': { const t = new Tape(sr, 1.1, r), f = SCALE[v] * 2; t.knock(0, 1.7 * j(0.06), 0.22, 1.2); for (const [k, d, a] of [[1, 0.3, 0.6], [2.32, 0.2, 0.32], [4.25, 0.1, 0.18], [6.63, 0.05, 0.1]] as const) t.mode(0.016, f * k * j(0.004), d, a, 0.0008); return t.done(0.42, 0.08); }
+    case 'water': { const t = new Tape(sr, 0.55, r), f = SCALE[v] * 0.95; t.glide(0, f * 0.82, f * 2.1, 0.09, 0.9); t.glide(0.105 + r() * 0.02, f * 1.2, f * 2.9, 0.06, 0.42); t.mode(0.01, f * 0.5, 0.05, 0.25, 0.004); t.noise(0, 0.05, 1400, 3200, 0.8, 0.12, 0.2); return t.done(0.5, 0.05); }
+    case 'arcade': { const t = new Tape(sr, 0.42, r), f = SCALE[v]; t.glide(0, f, f, 0.07, 0.6, 'square'); t.glide(0.07, f * 1.5, f * 1.5, 0.08, 0.6, 'square'); t.glide(0.15, f * 2, f * 2, 0.2, 0.55, 'square'); return t.done(0.27, 0.04); }
+    case 'bell': { const t = new Tape(sr, 1.7, r), f = SCALE[v]; t.noise(0, 0.01, 3000, 1500, 0.8, 0.2, 0.05); for (const [k, d, a] of [[0.5, 0.5, 0.25], [1, 0.45, 0.6], [1.19, 0.3, 0.16], [2, 0.3, 0.34], [2.98, 0.16, 0.2], [4.1, 0.08, 0.12]] as const) { t.mode(0.004, f * k, d, a, 0.0015); t.mode(0.004, f * k * 1.0035, d, a * 0.5, 0.0015); } return t.done(0.44, 0.15); }
+    case 'coin': { const t = new Tape(sr, 0.7, r), f = [1568, 1760, 1975.53, 2093][v]; for (const [at, k] of [[0, 0.75], [0.07, 1]] as const) for (const [m, d, a] of [[1, 0.14, 0.5], [2.76, 0.07, 0.22], [5.4, 0.03, 0.12]] as const) t.mode(at, f * k * m * j(0.004), d, a, 0.0006); return t.done(0.24, 0.05); }
+    case 'pop': { const t = new Tape(sr, 0.6, r); t.glide(0, 260, 900 + v * 120, 0.11, 0.8); t.glide(0.15, 700, 1250 + v * 90, 0.09, 0.5); t.glide(0.25, 900, 1500, 0.12, 0.4); return t.done(0.34, 0.05); }
+    case 'boom': { const t = new Tape(sr, 1.9, r); t.glide(0, 105 * j(0.2), 38, 0.5, 1); t.noise(0, 0.5, 900 * j(0.3), 160, 0.9, 0.7, 0.02); if (v % 2) for (let i = 0; i < 30; i++) t.noise(0.35 + r() * 1.05, 0.012, 3200 + r() * 1800, 2400, 0.7, 0.10 * (1 - i / 45), 0.1); return t.done(0.34, 0.2); }
     case 'tap': { const t = new Tape(sr, 0.09, r); t.mode(0, 640 * j(0.08), 0.014, 0.6); t.mode(0, 1490 * j(0.06), 0.006, 0.25); return t.done(0.16); }
     case 'screen': { const t = new Tape(sr, 0.32, r); t.noise(0, 0.26, 700, 2400 + v * 300, 0.6, 0.4, 0.4); t.mode(0.18, 392, 0.05, 0.12, 0.01); return t.done(0.14, 0.05); }
     case 'scatter': { const t = new Tape(sr, 1.15, r); for (let i = 0; i < 24; i++) t.knock(0.03 + (r() ** 0.8) * 0.85, 0.75 + r() * 0.9, 0.25 + r() * 0.5, 0.6); t.noise(0, 0.7, 700, 1500, 0.8, 0.12, 0.3); return t.done(0.36, 0.06); }

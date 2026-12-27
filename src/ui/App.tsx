@@ -4,22 +4,30 @@ import { openPicture, PictureError, type Picture } from '../image/picture.ts';
 import { native } from '../storage/share.ts';
 import type { GameOptions, SavedGame } from '../storage/db.ts';
 import { cleanOptions, readPbp } from '../storage/pbpfile.ts';
-import { ART, dailyArt, localDay } from './art.ts';
-import { Btn, Icon, Logo, type IconName } from './bits.tsx';
+import { challengeArt, CHALLENGES, unpackSlip, type Level } from '../core/challenge.ts';
+import { addLocal, begin } from '../net/rank.ts';
+import { ART } from './art.ts';
+import { Btn, Coins, Icon, Logo, type IconName } from './bits.tsx';
+import { Challenge } from './Challenge.tsx';
+import { Finale } from './Finale.tsx';
 import { Home } from './Home.tsx';
 import { Library, Records, Settings } from './Pages.tsx';
 import { PlayScreen } from './PlayScreen.tsx';
 import { Edit, Setup } from './Prepare.tsx';
+import { Shop } from './Shop.tsx';
 import { t, type Key } from './i18n.ts';
 import * as session from './session.ts';
 import { getSettings, setSettings, useSettings } from './store.ts';
+import { egg, EGG_PAY, useWallet, welcome } from './wallet.ts';
 
-type Tab = 'home' | 'library' | 'records' | 'settings';
+type Tab = 'home' | 'challenge' | 'shop' | 'library' | 'records' | 'settings';
+const TABS: readonly string[] = ['challenge', 'shop', 'library', 'records', 'settings'];
 type View = { v: Tab } | { v: 'edit' } | { v: 'setup' } | { v: 'play'; id: string };
 const parse = (): View => {
   const h = location.hash.slice(2).split('?')[0], [a, b] = h.split('/');
   if (a === 'play' && b) return { v: 'play', id: b };
-  if (a === 'edit' || a === 'setup' || a === 'library' || a === 'records' || a === 'settings') return { v: a };
+  if (a === 'edit' || a === 'setup') return { v: a };
+  if (TABS.includes(a)) return { v: a as Tab };
   return { v: 'home' };
 };
 const go = (path: string, replace = false) => { const u = `#/${path}`; if (replace) { history.replaceState(null, '', u); dispatchEvent(new HashChangeEvent('hashchange')); } else location.hash = u; };
@@ -29,6 +37,7 @@ export function App() {
   useSettings();
   const [view, setView] = useState<View>(parse), [draft, setDraft] = useState<{ pic: Picture; bmp: ImageBitmap | null } | null>(null), [setup, setSetup] = useState<Picture | null>(null);
   const [playing, setPlaying] = useState<{ game: SavedGame; pic: Picture } | null>(null), [load, setLoad] = useState<{ f: number; s: Key } | null>(null), [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null), [drag, setDrag] = useState(false), [busy, setBusy] = useState(false), [install, setInstall] = useState<InstallEvent | null>(null);
+  const [focus, setFocus] = useState<{ day: string; level: Level } | null>(null), [party, setParty] = useState(0), knocks = useRef<number[]>([]), w = useWallet();
   const noteTimer = useRef(0);
   const say = useCallback((text: string, bad = false) => { setNote({ text, bad }); clearTimeout(noteTimer.current); noteTimer.current = window.setTimeout(() => setNote(null), bad ? 7000 : 2600); }, []);
   const failed = useCallback((e: unknown) => {
@@ -37,7 +46,7 @@ export function App() {
     say(t(k), true);
   }, [say]);
 
-  const openArt = useCallback(async (id: string) => { try { setSetup(await session.artPicture(id)); go(`setup?art=${id}`); } catch (e) { failed(e); } }, [failed]);
+  const openArt = useCallback(async (id: string, replace = false) => { try { setSetup(await session.artPicture(id)); go(`setup?art=${id}`, replace); } catch (e) { failed(e); } }, [failed]);
   const openGame = useCallback(async (g: SavedGame | undefined) => {
     const pic = g && (await session.loadPicture(g.pictureId).catch(() => undefined));
     if (!g || !pic) { say(t('errMissing'), true); go('', true); return; }
@@ -59,9 +68,17 @@ export function App() {
         if (ART.some((a) => a.id === id)) { const o = cleanOptions({ ...getSettings().options, ...q, count: +q.count || 64, complexity: +q.complexity || 2, limit: +q.limit || 20 }); setSettings({ options: o }); void session.artPicture(id).then((p) => { setSetup(p); go(`setup?art=${id}`, true); }, failed); } else go('', true);
         return;
       }
+      if (h.startsWith('#/rank?')) {
+        // a ranking sent by a friend: merge it with the one on this device
+        const s = unpackSlip(new URLSearchParams(h.slice(7)).get('d') ?? '');
+        if (s) { addLocal(s); setFocus({ day: s.day, level: s.level }); say(t('rankMerged', { n: s.list.length })); go('challenge', true); } else { say(t('errLink'), true); go('', true); }
+        return;
+      }
+      if (!h.startsWith('#/challenge') && !h.startsWith('#/play')) setFocus(null);
       setView(parse()); scrollTo(0, 0);
     };
-    f(); addEventListener('hashchange', f);
+    addEventListener('hashchange', f); f(); // listen first: a shared link moves on to another address at once
+    void session.finished().then((d) => { const n = welcome(d); if (n) say(t('welcomeCoins', { n: n.toLocaleString() })); });
     const inst = (e: Event) => { e.preventDefault(); setInstall(e as InstallEvent); };
     addEventListener('beforeinstallprompt', inst);
     const wake = () => audio.unlock(); addEventListener('pointerdown', wake); addEventListener('keydown', wake);
@@ -88,24 +105,35 @@ export function App() {
     return () => { removeEventListener('dragover', over); removeEventListener('dragleave', out); removeEventListener('drop', put); removeEventListener('paste', paste); };
   }, [view, openFile]);
 
-  const start = async (pic: Picture, o: GameOptions, daily?: string) => { setBusy(true); audio.play('screen'); await new Promise((r) => setTimeout(r, 30)); try { const g = await session.newGame(pic, o, daily); setPlaying({ game: g, pic }); go(`play/${g.id}`, parse().v !== 'home'); } catch (e) { failed(e); } finally { setBusy(false); } };
-  const daily = async () => {
-    const day = localDay(), open = (await session.games()).find((g) => g.daily === day);
-    if (open) return openGame(open);
-    try { await start(await session.artPicture(dailyArt(day).id), { ...cleanOptions({}), count: 64, start: getSettings().options.start }, day); } catch (e) { failed(e); }
+  const start = async (pic: Picture, o: GameOptions, x: session.Extra = {}) => { setBusy(true); audio.play('screen'); await new Promise((r) => setTimeout(r, 30)); try { const g = await session.newGame(pic, o, x); setPlaying({ game: g, pic }); go(`play/${g.id}`, parse().v !== 'home'); } catch (e) { failed(e); } finally { setBusy(false); } };
+  /** Everybody gets the same picture, cut, turns and rules on the same day. */
+  const challenge = async (day: string, level: Level, fresh = false) => {
+    const c = CHALLENGES.find((x) => x.id === level)!, open = (await session.games()).find((g) => g.daily === day && g.level === level);
+    if (open && !fresh) return openGame(open);
+    try { const pic = await session.artPicture(challengeArt(day, level)), ticket = await begin(day, level); await start(pic, { ...cleanOptions({}), count: c.count, rotation: c.rotation, mode: 'challenge', hints: false, preview: true, start: getSettings().options.start }, { daily: day, level, ticket }); } catch (e) { failed(e); }
   };
-  const again = async (g: SavedGame) => { const pic = await session.loadPicture(g.pictureId) ?? playing?.pic; if (pic) await start(pic, g.options); };
+  const again = async (g: SavedGame) => { if (g.level && g.daily) return challenge(g.daily, g.level, true); const pic = await session.loadPicture(g.pictureId) ?? playing?.pic; if (pic) await start(pic, g.options); };
 
-  if (view.v === 'play') return <>{playing && playing.game.id === view.id && <PlayScreen key={playing.game.id} {...playing} toast={say} onLeave={() => go('', true)} onAgain={(g) => void again(g)} />}{note && <div className={`toast ${note.bad ? 'bad' : ''}`} role="status">{note.text}</div>}</>;
-  const tabs: [Tab, IconName][] = [['home', 'home'], ['library', 'box'], ['records', 'cup'], ['settings', 'gear']], inner = view.v === 'edit' || view.v === 'setup';
+  const knock = () => {
+    const now = Date.now(); knocks.current = [...knocks.current.filter((x) => now - x < 2600), now];
+    if (knocks.current.length < 7) return;
+    knocks.current = []; audio.play('complete'); if (!getSettings().calm) setParty((n) => n + 1);
+    say(egg('logo') ? t('eggLogo', { n: EGG_PAY }) : t('eggAgain'));
+  };
+
+  if (view.v === 'play') return <>{playing && playing.game.id === view.id && <PlayScreen key={playing.game.id} {...playing} toast={say} onLeave={() => go('', true)} onAgain={(g) => void again(g)} onArt={(id) => void openArt(id, true)} onChallenge={(day, level) => void challenge(day, level)} onRanking={(day, level) => { setFocus({ day, level }); go('challenge', true); }} />}{note && <div className={`toast ${note.bad ? 'bad' : ''}`} role="status">{note.text}</div>}</>;
+  const tabs: [Tab, IconName][] = [['home', 'home'], ['challenge', 'flag'], ['shop', 'shop'], ['library', 'box'], ['records', 'cup']], inner = view.v === 'edit' || view.v === 'setup', tap = () => { audio.unlock(); audio.play('tap'); };
   return <div className={`app ${inner ? 'inner' : ''}`}>
-    <header className="top">{inner && <Btn icon="back" kind="ghost" label={t('back')} onClick={() => history.back()} />}<a href="#/" aria-label="Piece by Piece"><Logo /></a>
-      <nav className="tabs">{tabs.map(([k, i]) => <a key={k} href={`#/${k === 'home' ? '' : k}`} className={view.v === k ? 'on' : ''} aria-current={view.v === k ? 'page' : undefined} onClick={() => { audio.unlock(); audio.play('tap'); }}><Icon n={i} /><span>{t(k)}</span></a>)}</nav></header>
-    {view.v === 'home' && <Home onFile={openFile} onArt={openArt} onDaily={daily} onResume={(id) => void session.loadGame(id).then(openGame)} onOpenFile={openPbp} />}
-    {view.v === 'edit' && draft?.bmp && <Edit pic={draft.pic} bmp={draft.bmp} onError={failed} onOther={() => go('', true)} onNext={(p) => { setSetup(p); go('setup'); }} />}
+    <header className="top">{inner && <Btn icon="back" kind="ghost" label={t('back')} onClick={() => history.back()} />}<a href="#/" aria-label="Piece by Piece" onClick={() => { audio.unlock(); knock(); }}><Logo /></a>
+      <nav className="tabs">{tabs.map(([k, i]) => <a key={k} href={`#/${k === 'home' ? '' : k}`} className={view.v === k ? 'on' : ''} aria-current={view.v === k ? 'page' : undefined} onClick={tap}><Icon n={i} /><span>{t(k)}</span></a>)}</nav>
+      <div className="corner"><a href="#/shop" className="purse" aria-label={t('coinsN', { n: w.coins })} onClick={tap}><Coins n={w.coins} /></a><a href="#/settings" className={`gear ${view.v === 'settings' ? 'on' : ''}`} aria-label={t('settings')} title={t('settings')} onClick={tap}><Icon n="gear" /></a></div></header>
+    {view.v === 'home' && <Home onFile={openFile} onArt={openArt} onResume={(id) => void session.loadGame(id).then(openGame)} onOpenFile={openPbp} />}
+    {view.v === 'challenge' && <Challenge key={focus ? focus.day + focus.level : ''} focus={focus} busy={busy} toast={say} onStart={(d, l) => void challenge(d, l)} />}{view.v === 'shop' && <Shop />}
+    {view.v === 'edit' && draft?.bmp && <Edit pic={draft.pic} bmp={draft.bmp} onError={failed} onOther={() => go('?photo', true)} onNext={(p) => { setSetup(p); go('setup'); }} />}
     {view.v === 'setup' && setup && <Setup key={setup.id} pic={setup} busy={busy} onStart={(o) => void start(setup, o)} />}
     {view.v === 'library' && <Library onResume={(id) => void session.loadGame(id).then(openGame)} onAgain={async (id) => { const p = await session.loadPicture(id); if (p) { setSetup(p); go('setup'); } else say(t('errMissing'), true); }} />}
     {view.v === 'records' && <Records />}{view.v === 'settings' && <Settings install={install ? () => void install.prompt() : null} />}
+    {party > 0 && <Finale key={party} kind={party % 2 ? 'fireworks' : 'cosmos'} seconds={6} onEnd={() => setParty(0)} />}
     {drag && <div className="drop"><p><Icon n="photo" s={44} />{t('dropHere')}</p></div>}
     {load && <div className="veil"><p>{t(load.s)}</p><span className="bar"><i style={{ width: `${load.f * 100}%` }} /></span></div>}
     {note && <div className={`toast ${note.bad ? 'bad' : ''}`} role={note.bad ? 'alert' : 'status'}>{note.text}</div>}

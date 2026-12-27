@@ -1,6 +1,7 @@
 import { cosSin, Game, STEP, type BoardState, type Group, type RotationMode } from '../core/game.ts';
 import { insideOutline, type Puzzle } from '../core/puzzle.ts';
-import { freshRng } from '../core/rng.ts';
+import { freshRng, type Rng } from '../core/rng.ts';
+import type { JoinFx, TrailFx } from '../render/fx.ts';
 import { Renderer, type Camera, type Look, type TrayBox } from '../render/renderer.ts';
 
 export type Tolerance = 'strict' | 'normal' | 'loose';
@@ -12,20 +13,26 @@ export interface PlayOptions {
   guide: number;
   table: [number, number, number];
   dark: boolean;
+  /** Index in CLOTHS; 0 is the plain table. */
+  cloth: number;
   /** 'high' uses the full device resolution, 'low' caps it and drops shadows. */
   quality: 'high' | 'low';
   calm: boolean;
   touchAid: boolean;
+  joinFx: JoinFx;
+  trailFx: TrailFx;
 }
 export type PlayEvent =
   | { type: 'pick' | 'drop' | 'rotate' | 'tray' | 'hint' | 'scatter' | 'reveal' }
-  | { type: 'join'; joined: number; size: number; progress: number; locked: boolean }
+  | { type: 'join'; joined: number; combo: number; size: number; progress: number; locked: boolean }
+  | { type: 'stray'; count: number }
+  | { type: 'lucky' | 'friend'; x: number; y: number }
   | { type: 'complete' };
 export interface Stats { moves: number; turns: number; joins: number; hints: number; ms: number }
 export interface Insets { top: number; right: number; bottom: number; left: number }
 export interface Handle { x: number; y: number; r: number; angle: number }
 
-const TOL: Record<Tolerance, [number, number]> = { strict: [0.09, 4], normal: [0.16, 8], loose: [0.26, 14] };
+const TOL: Record<Tolerance, [number, number]> = { strict: [0.1, 4], normal: [0.2, 9], loose: [0.3, 15] };
 const ACCENT: [number, number, number] = [0.976, 0.68, 0.18];
 const easeOut = (t: number) => 1 - (1 - t) ** 3;
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
@@ -43,6 +50,13 @@ export class Play {
   rimOnly = false;
   trayOpen = true;
   finished = false;
+  /** A golden piece, and a piece somebody hides under; -1 for none. */
+  lucky = -1;
+  hider = -1;
+  private combo = 0;
+  private comboAt = 0;
+  private shakeAt = 0;
+  private shaken = new Set<number>();
   /** Called on every drawn frame; must stay cheap. */
   onFrame: (h: Handle | null) => void = () => {};
   onEvent: (e: PlayEvent) => void = () => {};
@@ -51,7 +65,7 @@ export class Play {
   frames: number[] = [];
 
   private pz: Puzzle;
-  private rng = freshRng();
+  private rng: Rng;
   private W = 1;
   private H = 1;
   private insets: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -85,8 +99,8 @@ export class Play {
   private flashAt: Float64Array;
   private glow: Float32Array;
 
-  constructor(canvas: HTMLCanvasElement, pz: Puzzle, img: ImageBitmap, opt: PlayOptions, saved?: { board: BoardState; stats: Stats; cam?: Camera }) {
-    this.pz = pz; this.opt = opt;
+  constructor(canvas: HTMLCanvasElement, pz: Puzzle, img: ImageBitmap, opt: PlayOptions, saved?: { board: BoardState; stats: Stats; cam?: Camera }, rng: Rng = freshRng()) {
+    this.pz = pz; this.opt = opt; this.rng = rng;
     this.game = new Game(pz);
     this.stats = saved ? { ...saved.stats } : { moves: 0, turns: 0, joins: 0, hints: 0, ms: 0 };
     if (saved) this.game.load(saved.board);
@@ -261,6 +275,7 @@ export class Play {
     const ts = this.trayScale(), tb = this.trayBox();
     const heldId = this.held?.g.id ?? -1;
     const selId = this.selected !== null ? this.game.groupOf[this.selected] : -1;
+    const st = (now - this.shakeAt) / 560, shake = st > 0 && st < 1 ? (Math.sin(st * 30) * (1 - st) * 7) / this.cam.zoom : 0;
     const pulse = 0.55 + 0.45 * Math.sin(now / 170);
     for (const g of game.groups.values()) {
       const [c, s] = cosSin(g.r);
@@ -291,8 +306,9 @@ export class Play {
             tx = x - (a * qx - b * qy); ty = y - (b * qx + a * qy);
           }
         }
+        if (shake && this.shaken.has(g.id)) tx += shake;
         vis[o] = a; vis[o + 1] = b; vis[o + 2] = tx; vis[o + 3] = ty; vis[o + 4] = screen;
-        const hint = this.hintPair && now < this.hintPair.until && (id === this.hintPair.a || id === this.hintPair.b);
+        const hint = (shake && this.shaken.has(g.id)) || this.hintPair && now < this.hintPair.until && (id === this.hintPair.a || id === this.hintPair.b);
         this.glow[id] = hint ? pulse : g.id === selId && g.id !== heldId ? 0.8 : 0;
         const fl = this.flashAt[id] ? 1 - (now - this.flashAt[id]) / 420 : 0;
         this.flash[id] = fl > 0 && fl <= 1 ? fl * fl : 0;
@@ -355,6 +371,7 @@ export class Play {
       this.relief = from + (to - from) * easeInOut(t); busy = true;
       if (t >= 1) this.reliefTween = null;
     }
+    if (this.view.fx.alive) { this.view.fx.step(dt); busy = true; }
     this.place(now);
     this.view.render(this.cam, this.look(), this.trayDraw(), this.held?.g.id ?? null, this.loupe());
     this.onFrame(this.handle());
@@ -363,7 +380,7 @@ export class Play {
   };
 
   private look(): Look {
-    return { table: this.opt.table, dark: this.opt.dark, accent: ACCENT, guide: this.opt.guide * this.relief, relief: this.relief, backing: this.finished ? this.backing * this.relief : 1, shadows: this.opt.quality === 'high', board: this.relief };
+    return { cloth: this.opt.cloth, table: this.opt.table, dark: this.opt.dark, accent: ACCENT, guide: this.opt.guide * this.relief, relief: this.relief, backing: this.finished ? this.backing * this.relief : 1, shadows: this.opt.quality === 'high', board: this.relief };
   }
   private trayDraw() {
     if (!this.trayVisible()) return null;
@@ -500,10 +517,13 @@ export class Play {
     const size = this.held.g.pieces.length > 3 ? 200 : this.pz.cell * this.cam.zoom;
     return Math.max(0, Math.min(46, 92 - size * 0.62)) * this.held.lift;
   }
+  private trailAt: [number, number] = [0, 0];
   private follow() {
     const h = this.held, p = h && this.ptrs.get(h.id);
     if (!h || !p) return;
     const [wx, wy] = this.toWorld(p.x, p.y - this.touchGap(p));
+    if (this.opt.trailFx !== 'none' && !this.opt.calm && h.moved) { const d = Math.hypot(p.x - this.trailAt[0], p.y - this.trailAt[1]); this.view.fx.trail(this.opt.trailFx, wx, wy, 1 / this.cam.zoom, Math.min(120, d) * (this.opt.quality === 'low' ? 0.5 : 1)); }
+    this.trailAt = [p.x, p.y];
     this.game.place(h.g, h.px, h.py, wx, wy);
   }
 
@@ -519,7 +539,7 @@ export class Play {
         const o = this.ptrs.get(this.held.id)!;
         this.turnTo(this.twist.r + ((Math.atan2(y - o.y, x - o.x) - this.twist.a) * 180) / Math.PI);
       } else if (e.pointerId === this.held.id) {
-        if (!this.held.moved && far) { this.held.moved = true; this.selected = null; }
+        if (!this.held.moved && far) { this.held.moved = true; this.selected = null; if (this.held.fromTray < 0) this.peek(this.held.g.pieces, p.sx, p.sy); }
         if (this.held.moved) this.follow();
       }
     } else if (this.mode === 'pan') {
@@ -661,8 +681,15 @@ export class Play {
       this.onEvent({ type: 'drop' });
       // joined bodies go under loose pieces so they never hide them
       if (h.g.pieces.length > 1) this.view.reorder(this.order());
+      this.checkStrays();
     }
+    if (h.fromTray >= 0) this.peek(h.g.pieces, p.x, p.y);
     this.onChange();
+  }
+  /** Someone was hiding under this piece. */
+  private peek(pieces: number[], x: number, y: number) {
+    if (this.hider < 0 || !pieces.includes(this.hider)) return;
+    this.hider = -1; const [wx, wy] = this.toWorld(x, y); this.onEvent({ type: 'friend', x: wx, y: wy });
   }
   private trayIndexAt(x: number, y: number) {
     const items = this.trayItems();
@@ -688,6 +715,7 @@ export class Play {
       }
     }
     this.animate([...before.values()], 85);
+    this.celebrate(res, active);
     const now = performance.now(), contact = this.opt.calm ? 0 : 60;
     for (const i of res.joined) this.edgeAnim.set(i, now + contact);
     if (!this.opt.calm) {
@@ -697,11 +725,35 @@ export class Play {
     this.view.reorder(this.order());
     this.stats.joins += Math.max(1, res.moved.length - (res.locked ? 1 : 0));
     this.selected = null; this.hintPair = null;
-    this.onEvent({ type: 'join', joined: res.moved.length, size: res.group.pieces.length, progress: this.game.progress(), locked: res.locked });
+    this.onEvent({ type: 'join', joined: res.moved.length, combo: this.combo, size: res.group.pieces.length, progress: this.game.progress(), locked: res.locked });
     if (res.complete) this.finish();
     this.wake();
     return true;
   }
+  /** Effects along the cut lines that just closed. Quick successive joins make them bigger. */
+  private celebrate(res: ReturnType<Game['settle']>, active: number[]) {
+    const now = performance.now(), g = res.group, u = 1 / this.cam.zoom;
+    this.combo = now - this.comboAt < 5000 ? this.combo + 1 : 1; this.comboAt = now;
+    if (this.opt.calm) return;
+    const seams: [number, number][][] = [];
+    const line = (p: ArrayLike<number>) => { const l: [number, number][] = [], k = Math.max(2, Math.ceil(p.length / 28) * 2); for (let i = 0; i < p.length; i += k) l.push(this.game.map(g, p[i], p[i + 1])); return l; };
+    const step = Math.max(1, Math.ceil(res.joined.length / 24));
+    for (let i = 0; i < res.joined.length; i += step) seams.push(line(this.pz.edges[res.joined[i]].pts));
+    if (!seams.length) for (const id of active.slice(0, 12)) seams.push(line(this.view.mesh.outlines[id]));
+    const all = seams.flat(), x = all.reduce((s, p) => s + p[0], 0) / all.length, y = all.reduce((s, p) => s + p[1], 0) / all.length;
+    const power = (this.opt.quality === 'low' ? 0.55 : 1) * Math.min(2.2, 0.85 + 0.13 * Math.min(7, this.combo) + (res.moved.length > 1 ? 0.25 : 0));
+    this.view.fx.burst(this.opt.joinFx, { seams, x, y, u, power, delay: 0.06 });
+    if (this.lucky >= 0 && res.joined.some((i) => this.pz.edges[i].a === this.lucky || this.pz.edges[i].b === this.lucky)) { const p = this.pz.pieces[this.lucky], [lx, ly] = this.game.map(g, p.cx, p.cy); this.lucky = -1; this.view.fx.coins(lx, ly, u); this.onEvent({ type: 'lucky', x: lx, y: ly }); }
+  }
+  /** Everything lies on the board but something is not joined: it must be in the wrong place, so say so. */
+  private checkStrays() {
+    const loose = [...this.game.groups.values()].filter((g) => !g.locked && g.pieces.length < this.pz.pieces.length / 2);
+    if (this.game.tray.length || !loose.length || loose.length === this.game.groups.size || loose.length > 24) return;
+    for (const g of loose) { const [px, py] = this.game.pivot(g), [x, y] = this.game.map(g, px, py); if (x < 0 || y < 0 || x > this.pz.w || y > this.pz.h) return; }
+    this.shaken = new Set(loose.map((g) => g.id)); this.shakeAt = performance.now() + 160; this.busyUntil = Math.max(this.busyUntil, this.shakeAt + 620); this.wake();
+    this.onEvent({ type: 'stray', count: loose.length });
+  }
+  toScreen(x: number, y: number): [number, number] { return [x * this.cam.zoom + this.cam.x, y * this.cam.zoom + this.cam.y]; }
   private pivotOf(pieces: number[]): [number, number] {
     let x = 0, y = 0;
     for (const id of pieces) { x += this.pz.pieces[id].cx; y += this.pz.pieces[id].cy; }
@@ -761,7 +813,8 @@ export class Play {
     if (!h) return false;
     this.stats.hints++;
     if (this.rimOnly && !(this.pz.pieces[h.a].rim && this.pz.pieces[h.b].rim)) this.rimOnly = false;
-    this.hintPair = { ...h, until: performance.now() + 3200 };
+    this.hintPair = { ...h, until: performance.now() + 4200 };
+    this.guideHint(h.a, h.b);
     this.selected = null;
     const pts: [number, number][] = [];
     for (const id of [h.a, h.b]) {
@@ -774,11 +827,20 @@ export class Play {
     if (off) {
       const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
       const c = this.boxCam(Math.min(...xs) - m * 1.5, Math.min(...ys) - m * 1.5, Math.max(...xs) + m * 1.5, Math.max(...ys) + m * 1.5, 0.9);
-      const z = Math.min(c.zoom, this.cam.zoom * 1.4), k = z / c.zoom;
+      const z = Math.min(c.zoom, this.cam.zoom), k = z / c.zoom;
       this.flyTo({ zoom: z, x: a.x + a.w / 2 - (a.x + a.w / 2 - c.x) * k, y: a.y + a.h / 2 - (a.y + a.h / 2 - c.y) * k }, 420);
     }
     this.onEvent({ type: 'hint' }); this.onChange(); this.wake();
     return true;
+  }
+
+  /** Dots run from the loose piece to the place where it belongs. */
+  private guideHint(a: number, b: number) {
+    const A = this.game.group(a), B = this.game.group(b);
+    if (this.opt.calm || A.tray || B.tray) return;
+    const [go, stay, id] = B.locked || B.pieces.length > A.pieces.length ? [A, B, a] : [B, A, b], p = this.pz.pieces[id];
+    const [x0, y0] = this.game.map(go, p.cx, p.cy), [x1, y1] = this.game.map(stay, p.cx, p.cy);
+    this.view.fx.guide(x0, y0, x1, y1, 1 / this.cam.zoom);
   }
 
   undo() { this.travel(() => this.game.undo()); }
@@ -831,6 +893,32 @@ export class Play {
   }
   toggleTray(open = !this.trayOpen) { const old = this.area(); this.trayOpen = open; const a = this.area(); this.flyTo({ ...this.cam, x: this.cam.x + (a.x + a.w / 2 - old.x - old.w / 2), y: this.cam.y + (a.y + a.h / 2 - old.y - old.h / 2) }, 220); }
   toggleRim(on = !this.rimOnly) { this.rimOnly = on; this.trayScroll = 0; this.selected = null; this.wake(); }
+
+  /** Shop preview: one piece flies in with its trail and snaps into the finished rest. */
+  async demo(piece: number) {
+    const g = this.game.group(piece), p = this.pz.pieces[piece], u = 1 / this.cam.zoom, run = ++this.demoRun;
+    const from = [p.cx + this.pz.cell * 1.15, p.cy + this.pz.cell * 0.95], D = 760; let last: [number, number] | null = null;
+    this.view.fx.clear();
+    const mine = this.pz.edges.flatMap((e, i) => (e.b >= 0 ? [i] : [])), near = mine.filter((i) => this.pz.edges[i].a === piece || this.pz.edges[i].b === piece);
+    for (const i of mine) this.view.setEdge(i, near.includes(i) ? 0 : 1);
+    await new Promise<void>((done) => {
+      const t0 = performance.now();
+      const step = () => {
+        if (this.disposed || run !== this.demoRun) return done();
+        const t = Math.min(1, (performance.now() - t0) / D), e = easeInOut(t), x = from[0] + (p.cx - from[0]) * e, y = from[1] + (p.cy - from[1]) * e - Math.sin(e * Math.PI) * this.pz.cell * 0.55;
+        this.game.place(g, p.cx, p.cy, x, y, 0);
+        if (last && this.opt.trailFx !== 'none') this.view.fx.trail(this.opt.trailFx, x, y, u, Math.hypot(x - last[0], y - last[1]) / u);
+        last = [x, y]; this.wake();
+        if (t < 1) requestAnimationFrame(step); else done();
+      };
+      step();
+    });
+    if (this.disposed || run !== this.demoRun) return;
+    for (const i of near) this.view.setEdge(i, 1);
+    this.view.fx.burst(this.opt.joinFx, { seams: near.map((i) => { const l: [number, number][] = [], q = this.pz.edges[i].pts; for (let k = 0; k < q.length; k += 6) l.push([q[k], q[k + 1]]); return l; }), x: p.cx, y: p.cy, u, power: 1.25, delay: 0 });
+    this.wake();
+  }
+  private demoRun = 0;
 
   // ---- opening and ending -------------------------------------------------
 
