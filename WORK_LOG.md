@@ -38,6 +38,9 @@ Chrome, AMD Radeon 680M. 재현: `npx vite --port 5199` 후 `node bench/spike.mj
 ## 13차 시연 자료
 - `scripts/record_demo.mjs`(영상), `scripts/make_media.mjs`(스크린샷, GIF, 링크 미리보기). FFmpeg 경로는 `FFMPEG`로 준다.
 
+## 14차 공개
+- 소유자 승인 뒤 저장소, Pages, 릴리스 v1.0.0을 공개했다.
+- 공개 주소에서 브라우저 시험 20개를 다시 실행해 모두 통과. 내려받은 APK의 SHA-256이 빌드한 파일과 같음을 확인.
+
 ## 남은 일
-- GitHub 저장소 생성, Pages, Release 공개 (소유자 확인 뒤 진행)
 - 실제 Android 기기 또는 에뮬레이터 시험, Mac에서 iOS 빌드, Firefox 시험

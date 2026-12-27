@@ -1,6 +1,6 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo.svg" width="420" alt="Piece by Piece"></picture></p>
 <p align="center"><b>내 사진으로 만드는 진짜 직소 퍼즐</b><br>사진을 고르면 매번 새로운 모양으로 잘라 섞고, 다 맞추면 원본이 그대로 돌아옵니다.</p>
-<p align="center"><a href="https://hyuck121212.github.io/Piece-by-Piece/"><b>▶ 바로 플레이</b></a> · <a href="https://github.com/hyuck121212/Piece-by-Piece/releases/latest">Android APK</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-web.mp4">웹 시연 영상 (74초)</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-phone.mp4">휴대폰 화면 시연 영상 (53초)</a></p>
+<p align="center"><a href="https://hyuck121212.github.io/Piece-by-Piece/"><b>▶ 바로 플레이</b></a> · <a href="https://github.com/hyuck121212/Piece-by-Piece/releases/latest">Android APK</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-web.mp4">웹 시연 영상 (73초)</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-phone.mp4">휴대폰 화면 시연 영상 (53초)</a></p>
 
 ![100조각으로 자른 '가나가와 해변의 높은 파도'를 절반쯤 맞춘 화면](docs/media/web-play.jpg)
 
@@ -76,7 +76,7 @@
 | 9, 25, 64, 100, 256, 500, 1,000, 2,000조각을 스크립트로 게임 안에서 완성 | 모두 원본과 픽셀 차이 0, 빈틈 0, 겹침 0 |
 | 4~2,000의 모든 조각 수 생성 계획 | 요청한 수와 정확히 일치 |
 | 같은 설정으로 새 게임 200번 | 모두 다른 절단 모양 |
-| 조각이 닿는 순간과 소리의 시차 (5회 측정) | 중앙값 20ms 이내 |
+| 조각이 닿는 순간과 소리의 시차 (6회 측정) | 중앙값 21ms 이내 |
 | 한 화면에서 16판 연속 완성 | JS 메모리 9.7 → 10.8MB, 화면 요소 약 364개로 일정 |
 
 픽셀 비교 대상은 게임이 그림을 올린 텍스처입니다. 긴 변이 4,096픽셀을 넘는 사진은 플레이 화면에서만 그 크기로 줄여 쓰고, 완성 뒤 저장은 고른 파일 그대로 합니다. HEIC는 브라우저가 직접 열지 못하면 무손실 PNG로 바꿔 쓰고, 돌리거나 자른 사진은 그 결과가 원본이 됩니다. 방법과 전체 목록은 [시험 문서](docs/TESTING.md)에 있습니다.
