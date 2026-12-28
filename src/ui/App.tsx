@@ -6,7 +6,7 @@ import type { GameOptions, SavedGame } from '../storage/db.ts';
 import { cleanOptions, readPbp } from '../storage/pbpfile.ts';
 import { challengeArt, CHALLENGES, unpackSlip, type Level } from '../core/challenge.ts';
 import { addLocal, begin } from '../net/rank.ts';
-import { ART } from './art.ts';
+import { ART, THEMES, type Theme } from './art.ts';
 import { Btn, Coins, Icon, Logo, type IconName } from './bits.tsx';
 import { Challenge } from './Challenge.tsx';
 import { Finale } from './Finale.tsx';
@@ -15,6 +15,7 @@ import { Library, Records, Settings } from './Pages.tsx';
 import { PlayScreen } from './PlayScreen.tsx';
 import { Edit, Setup } from './Prepare.tsx';
 import { Shop } from './Shop.tsx';
+import { Pick } from './Themes.tsx';
 import { t, type Key } from './i18n.ts';
 import * as session from './session.ts';
 import { getSettings, setSettings, useSettings } from './store.ts';
@@ -22,11 +23,12 @@ import { egg, EGG_PAY, useWallet, welcome } from './wallet.ts';
 
 type Tab = 'home' | 'challenge' | 'shop' | 'library' | 'records' | 'settings';
 const TABS: readonly string[] = ['challenge', 'shop', 'library', 'records', 'settings'];
-type View = { v: Tab } | { v: 'edit' } | { v: 'setup' } | { v: 'play'; id: string };
+type View = { v: Tab } | { v: 'pick'; theme: Theme | null } | { v: 'edit' } | { v: 'setup' } | { v: 'play'; id: string };
 const parse = (): View => {
   const h = location.hash.slice(2).split('?')[0], [a, b] = h.split('/');
   if (a === 'play' && b) return { v: 'play', id: b };
   if (a === 'edit' || a === 'setup') return { v: a };
+  if (a === 'pick') return { v: 'pick', theme: THEMES.find((x) => x === b) ?? null };
   if (TABS.includes(a)) return { v: a as Tab };
   return { v: 'home' };
 };
@@ -124,12 +126,13 @@ export function App() {
   if (view.v === 'play') return <>{playing && playing.game.id === view.id && <PlayScreen key={playing.game.id} {...playing} toast={say} onLeave={() => go('', true)} onAgain={(g) => void again(g)} onArt={(id) => void openArt(id, true)} onChallenge={(day, level) => void challenge(day, level)} onRanking={(day, level) => { setFocus({ day, level }); go('challenge', true); }} />}{note && <div className={`toast ${note.bad ? 'bad' : ''}`} role="status">{note.text}</div>}</>;
   const tabs: [Tab, IconName][] = [['home', 'home'], ['challenge', 'flag'], ['shop', 'shop'], ['library', 'box'], ['records', 'cup']], inner = view.v === 'edit' || view.v === 'setup', tap = () => { audio.unlock(); audio.play('tap'); };
   return <div className={`app ${inner ? 'inner' : ''}`}>
-    <header className="top">{inner && <Btn icon="back" kind="ghost" label={t('back')} onClick={() => history.back()} />}<a href="#/" aria-label="Piece by Piece" onClick={() => { audio.unlock(); knock(); }}><Logo /></a>
-      <nav className="tabs">{tabs.map(([k, i]) => <a key={k} href={`#/${k === 'home' ? '' : k}`} className={view.v === k ? 'on' : ''} aria-current={view.v === k ? 'page' : undefined} onClick={() => { tap(); if (k === 'challenge') setFocus(null); }}><Icon n={i} /><span>{t(k)}</span></a>)}</nav>
+    <header className="top">{(inner || view.v === 'pick') && <Btn icon="back" kind="ghost" label={t('back')} onClick={() => history.back()} />}<a href="#/" aria-label="Piece by Piece" onClick={() => { audio.unlock(); knock(); }}><Logo /></a>
+      <nav className="tabs">{tabs.map(([k, i]) => <a key={k} href={`#/${k === 'home' ? '' : k}`} className={view.v === k || (k === 'home' && view.v === 'pick') ? 'on' : ''} aria-current={view.v === k ? 'page' : undefined} onClick={() => { tap(); if (k === 'challenge') setFocus(null); }}><Icon n={i} /><span>{t(k)}</span></a>)}</nav>
       <div className="corner"><a href="#/shop" className="purse" aria-label={t('coinsN', { n: w.coins })} onClick={tap}><Coins n={w.coins} /></a><a href="#/settings" className={`gear ${view.v === 'settings' ? 'on' : ''}`} aria-label={t('settings')} title={t('settings')} onClick={tap}><Icon n="gear" /></a></div></header>
-    {view.v === 'home' && <Home onFile={openFile} onArt={openArt} onResume={(id) => void session.loadGame(id).then(openGame)} onOpenFile={openPbp} />}
+    {view.v === 'home' && <Home onFile={openFile} onResume={(id) => void session.loadGame(id).then(openGame)} onOpenFile={openPbp} />}
+    {view.v === 'pick' && <Pick theme={view.theme} onArt={(id) => void openArt(id)} />}
     {view.v === 'challenge' && <Challenge key={focus ? focus.day + focus.level : ''} focus={focus} busy={busy} toast={say} onToday={() => setFocus(null)} onStart={(d, l) => void challenge(d, l)} />}{view.v === 'shop' && <Shop />}
-    {view.v === 'edit' && draft?.bmp && <Edit pic={draft.pic} bmp={draft.bmp} onError={failed} onOther={() => go('?photo', true)} onNext={(p) => { setSetup(p); go('setup'); }} />}
+    {view.v === 'edit' && draft?.bmp && <Edit pic={draft.pic} bmp={draft.bmp} onError={failed} onOther={() => go('', true)} onNext={(p) => { setSetup(p); go('setup'); }} />}
     {view.v === 'setup' && setup && <Setup key={setup.id} pic={setup} busy={busy} onStart={(o) => void start(setup, o)} />}
     {view.v === 'library' && <Library onResume={(id) => void session.loadGame(id).then(openGame)} onAgain={async (id) => { const p = await session.loadPicture(id); if (p) { setSetup(p); go('setup'); } else say(t('errMissing'), true); }} />}
     {view.v === 'records' && <Records />}{view.v === 'settings' && <Settings install={install ? () => void install.prompt() : null} />}

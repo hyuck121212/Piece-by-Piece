@@ -40,16 +40,21 @@ export function Toggle({ value, onChange, title, note, disabled }: { value: bool
 export function Slider({ value, onChange, title, min = 0, max = 1, step = 0.01, show, onDone }: { value: number; onChange: (v: number) => void; title: string; min?: number; max?: number; step?: number; show?: string; onDone?: () => void }) {
   return <label className="slider"><span><b>{title}</b><em>{show ?? `${Math.round(value * 100)}%`}</em></span><input type="range" min={min} max={max} step={step} value={value} style={{ ['--v' as string]: `${((value - min) / (max - min)) * 100}%` }} onChange={(e) => onChange(+e.target.value)} onPointerUp={onDone} onKeyUp={onDone} /></label>;
 }
-export function Sheet({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
+export function Sheet({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close(); }, []);
-  return <dialog ref={ref} className={`sheet ${wide ? 'wide' : ''}`} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+  return <dialog ref={ref} className="sheet" aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
     <div className="sheet-in"><header><h2>{title}</h2><Btn icon="x" kind="ghost" label={t('close')} onClick={onClose} /></header>{children}</div></dialog>;
 }
 export function Ask({ text, yes, onYes, onNo }: { text: string; yes: string; onYes: () => void; onNo: () => void }) {
   return <Sheet title={yes} onClose={onNo}><p className="ask">{text}</p><div className="row end"><Btn onClick={onNo}>{t('cancel')}</Btn><Btn kind="danger" onClick={onYes}>{yes}</Btn></div></Sheet>;
 }
 
+export function useNarrow(q = '(max-width: 640px)') {
+  const [on, set] = useState(() => matchMedia(q).matches);
+  useEffect(() => { const m = matchMedia(q), f = () => set(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, [q]);
+  return on;
+}
 /** Object URL that is released with the component. */
 export function useUrl(b: Blob | undefined | null): string | undefined {
   const [u, set] = useState<string>();

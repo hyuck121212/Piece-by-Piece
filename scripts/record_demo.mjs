@@ -81,9 +81,11 @@ process.on('uncaughtException', async (e) => { console.log(caps.at(-1)?.ko, e.me
 const slip = packSlip({ day: challengeDay(), level: 'easy', list: [{ id: 'demofrda', name: '친구 A', ms: 41000, moves: 27 }, { id: 'demofrdb', name: '친구 B', ms: 68000, moves: 31 }] });
 const begun = async () => { await p.waitForFunction(() => window.__play && !document.querySelector('.veil') && !document.querySelector('.result') && __play.game.groups.size > 1); await wait(3200); };
 const finish = async () => { await p.waitForSelector('.result'); };
+/** Goes through a theme until the wanted picture is among the three on offer. */
+const findArt = async (id) => { for (let i = 0; i < 6 && !(await p.locator(`[data-art=${id}]`).count()); i++) { await tap(btn('다른 사진 보기')); await wait(900); } await tap(`[data-art=${id}]`); await p.waitForSelector('.setup'); };
 if (!phone) {
   say('Piece by Piece — 내 사진으로 만드는 진짜 직소 퍼즐'); await wait(2300);
-  say('내 사진을 넣거나, 테마별 추천 사진으로 시작'); await tap(btn('사진 고르기')); await wait(1300); await tap('dialog [data-theme-id=space]'); await wait(900); await tap('dialog [data-theme-id=food]'); await wait(900); await tap('dialog [data-theme-id=animals]'); await wait(700); await tap(btn('다른 거 추천')); await wait(900); await tap('dialog .wall [data-art=turtle]'); await p.waitForSelector('.setup'); await wait(700);
+  say('내 사진을 올리거나, 사진이 없으면 테마를 고릅니다'); await wait(1200); await tap('[data-testid=none]'); await wait(1500); await tap('.themes [data-theme-id=animals]'); say('고른 테마에서 세 장씩 추천'); await wait(1300); await tap(btn('다른 사진 보기')); await wait(1100); await findArt('turtle'); await wait(700);
   say('조각 수와 회전 방식은 마음대로'); await tap(level(100)); await wait(600); await p.getByLabel('직접').fill('16'); await p.keyboard.press('Enter'); await wait(500); await tap(radio('90°')); await wait(700);
   await tap(btn('퍼즐 시작')); say('매번 새로운 곡선으로 잘리고, 섞입니다'); await begun();
   say('끌고, 돌리고(Q · E), 딱 맞추기'); await play(6, 0.95); say('이어서 맞추면 이펙트가 점점 커집니다'); await play(40, 0.62);
@@ -97,7 +99,7 @@ if (!phone) {
   say('빠른 순서로 순위가 정해집니다'); await finish(); await wait(4600);
 } else {
   say('휴대폰에서도 같은 게임을 그대로'); await wait(2100);
-  say('사진이 없으면 추천 사진으로'); await tap(btn('사진 고르기')); await wait(1300); await tap('dialog [data-theme-id=flowers]'); await wait(1000); await tap('dialog [data-theme-id=animals]'); await wait(900); await tap('dialog .wall [data-art=kitten]'); await p.waitForSelector('.setup'); await wait(800);
+  say('사진이 없으면 테마를 고르세요'); await tap('[data-testid=none]'); await wait(1600); await tap('.themes [data-theme-id=animals]'); await wait(1300); await findArt('kitten'); await wait(800);
   say('조각 수와 회전 방식 고르기'); await p.getByLabel('직접').fill('12'); await p.keyboard.press('Enter'); await p.evaluate(() => document.activeElement?.blur()); await wait(600); await tap(radio('90°')); await wait(700);
   await tap(btn('퍼즐 시작')); say('새로운 모양으로 잘려 트레이에 담깁니다'); await begun();
   say('한 손가락으로 끌고, 두 번째 손가락으로 돌리기'); await play(5, 0.95); say('트레이에서 꺼내 곧바로 제자리로'); await play(40, 0.75);

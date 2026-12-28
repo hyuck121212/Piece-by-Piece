@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const URL_ = process.env.URL ?? 'http://localhost:4173/', OUT = 'docs/media/', b = await launch({ headless: true, args: ['--enable-gpu', '--use-angle=d3d11'] });
 const open = async (phone, settings = {}) => { const c = await b.newContext({ viewport: phone ? { width: 400, height: 844 } : { width: 1360, height: 820 }, deviceScaleFactor: phone ? 2 : 1.5, locale: 'ko-KR', ...(phone ? { isMobile: true, hasTouch: true } : {}) }), p = await c.newPage(); await p.goto(URL_); await p.evaluate((s) => localStorage.setItem('pbp:settings', JSON.stringify({ coached: true, ...s })), settings); await p.reload(); await p.waitForTimeout(900); return p; };
 const shot = (p, n) => p.screenshot({ path: `${OUT}${n}.jpg`, type: 'jpeg', quality: 88 });
-const start = async (p, art, n, rot = '90°') => { await p.locator(`[data-art=${art}]`).click(); await p.getByLabel('직접').fill(String(n)); await p.getByRole('radio', { name: rot, exact: true }).click(); await p.waitForTimeout(700); };
+const start = async (p, art, n, rot = '90°') => { await p.goto(`${URL_}#/setup?art=${art}`); await p.waitForSelector('.setup'); await p.getByLabel('직접').fill(String(n)); await p.getByRole('radio', { name: rot, exact: true }).click(); await p.waitForTimeout(700); };
 const begin = async (p) => { await p.getByRole('button', { name: '퍼즐 시작' }).click(); await p.waitForFunction(() => window.__play && !document.querySelector('.veil')); await p.waitForTimeout(3200); };
 /** Joins pieces along the normal rules until the given share is done. */
 const solve = async (p, share) => { await p.evaluate((share) => { const P = __play, g = P.game, z = P.pz, want = z.pieces.map((q) => q.id).sort((a, b) => z.pieces[a].cx * 0.9 + z.pieces[a].cy * 0.5 - z.pieces[b].cx * 0.9 - z.pieces[b].cy * 0.5).slice(0, Math.ceil(z.pieces.length * share)); for (const id of want) { const G = g.group(id), q = z.pieces[id]; if (G.locked) continue; if (G.tray) g.fromTray(id); g.rotate(G, -G.r); g.place(G, q.cx, q.cy, q.cx + 1, q.cy - 1); P.view.bringUp(G.id, G.pieces); P.settle(G, G.pieces); } P.onChange(); }, share); await p.waitForTimeout(900); };
@@ -16,8 +16,8 @@ await Promise.all([
   (async () => { const p = await open(false, { theme: 'dark' }); await start(p, 'cypresses', 256, '없음'); await begin(p); await solve(p, 0.5); await shot(p, 'web-dark'); })(),
   (async () => { const p = await open(true); await shot(p, 'phone-home'); await start(p, 'pitcher', 48); await shot(p, 'phone-setup'); await begin(p); await solve(p, 0.6); await shot(p, 'phone-play'); })(),
 ]);
-{ // the photo window, the shop and the challenge, one after another
-  const p = await open(false); await p.getByRole('button', { name: '사진 고르기' }).click(); await p.locator('dialog [data-theme-id=animals]').click(); await p.waitForTimeout(900); await shot(p, 'web-photos');
+{ // the themes, the shop and the challenge, one after another
+  const p = await open(false); await p.goto(URL_ + '#/pick'); await p.waitForTimeout(900); await shot(p, 'web-photos');
   await p.goto(URL_ + '#/challenge'); await p.reload(); await p.waitForTimeout(900); await shot(p, 'web-challenge');
   await p.goto(URL_ + '#/shop'); await p.reload(); await p.waitForFunction(() => document.querySelectorAll('.goods img').length > 5); await p.waitForTimeout(1200); await p.click('[data-item="join:galaxy"]'); await p.waitForTimeout(1250); await shot(p, 'web-shop');
 }

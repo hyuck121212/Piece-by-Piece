@@ -1,6 +1,6 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo.svg" width="420" alt="Piece by Piece"></picture></p>
 <p align="center"><b>내 사진으로 만드는 진짜 직소 퍼즐</b><br>사진을 고르면 매번 새로운 모양으로 잘라 섞고, 다 맞추면 원본이 그대로 돌아옵니다.</p>
-<p align="center"><a href="https://hyuck121212.github.io/Piece-by-Piece/"><b>▶ 바로 플레이</b></a> · <a href="https://github.com/hyuck121212/Piece-by-Piece/releases/latest">Android APK</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-web.mp4">웹 시연 영상 (105초)</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-phone.mp4">휴대폰 화면 시연 영상 (71초)</a></p>
+<p align="center"><a href="https://hyuck121212.github.io/Piece-by-Piece/"><b>▶ 바로 플레이</b></a> · <a href="https://github.com/hyuck121212/Piece-by-Piece/releases/latest">Android APK</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-web.mp4">웹 시연 영상 (100초)</a> · <a href="https://hyuck121212.github.io/Piece-by-Piece/media/demo-phone.mp4">휴대폰 화면 시연 영상 (73초)</a></p>
 
 ![100조각으로 자른 '가나가와 해변의 높은 파도'를 절반쯤 맞춘 화면](docs/media/web-play.jpg)
 
@@ -20,17 +20,17 @@
 | **어두운 테마, 256조각** | **첫 화면** |
 | ![어두운 테마에서 256조각을 맞추는 화면](docs/media/web-dark.jpg) | ![첫 화면](docs/media/web-home.jpg) |
 | **테마별 추천 사진** | **오늘의 챌린지** |
-| ![사진 고르기 창](docs/media/web-photos.jpg) | ![챌린지 화면](docs/media/web-challenge.jpg) |
+| ![테마를 고르는 화면. 테마 하나가 퍼즐 한 조각이다](docs/media/web-photos.jpg) | ![챌린지 화면](docs/media/web-challenge.jpg) |
 | **코인으로 여는 이펙트 상점** | |
 | ![상점에서 은하 이펙트를 미리 보는 화면](docs/media/web-shop.jpg) | |
 
 <p align="center"><img src="docs/media/phone-home.jpg" width="30%" alt="휴대폰 첫 화면"> <img src="docs/media/phone-setup.jpg" width="30%" alt="휴대폰 설정 화면"> <img src="docs/media/phone-play.jpg" width="30%" alt="휴대폰 플레이 화면"></p>
 
-영상은 1.1.0의 실제 게임 화면과 소리를 함께 녹화한 것입니다. 0코인에서 시작해 추천 사진으로 한 판을 맞추고, 받은 코인으로 상점에서 벚꽃잎을 산 뒤 오늘의 챌린지에 도전합니다. 순위에 나오는 '친구 A', '친구 B'의 기록은 시연용으로 만든 것입니다. 플레이는 자동화 스크립트가 마우스·터치 입력을 보내서 했습니다. 커서, 자막, 휴대폰 테두리만 덧붙였습니다. 휴대폰 영상은 실제 기기가 아니라 **휴대폰 크기의 Chrome**에서 녹화했습니다. 절반쯤 맞춘 스크린샷은 촬영용 스크립트가 게임의 결합 규칙으로 조각을 채운 화면입니다.
+영상은 1.2.0의 실제 게임 화면과 소리를 함께 녹화한 것입니다. 0코인에서 시작해 추천 사진으로 한 판을 맞추고, 받은 코인으로 상점에서 벚꽃잎을 산 뒤 오늘의 챌린지에 도전합니다. 순위에 나오는 '친구 A', '친구 B'의 기록은 시연용으로 만든 것입니다. 플레이는 자동화 스크립트가 마우스·터치 입력을 보내서 했습니다. 커서, 자막, 휴대폰 테두리만 덧붙였습니다. 휴대폰 영상은 실제 기기가 아니라 **휴대폰 크기의 Chrome**에서 녹화했습니다. 절반쯤 맞춘 스크린샷은 촬영용 스크립트가 게임의 결합 규칙으로 조각을 채운 화면입니다.
 
 ## 기능
 
-**그림** JPG, PNG, WebP, HEIC · 파일 선택, 끌어다 놓기, 카메라 · 돌리기와 자르기 · EXIF 방향 처리 · 투명 PNG · 테마별 사진과 그림(자연, 동물, 꽃, 바다, 우주, 맛있는 것, 도시, 명화)과 추천
+**그림** JPG, PNG, WebP, HEIC · 파일 선택, 끌어다 놓기, 카메라 · 돌리기와 자르기 · EXIF 방향 처리 · 투명 PNG · 사진이 없으면 테마(자연, 동물, 꽃, 바다, 우주, 맛있는 것, 도시, 명화)를 골라 세 장씩 추천
 
 **난이도** 9 / 25 / 64 / 100 / 256 / 500조각 또는 4~2,000의 원하는 수 · 회전 없음, 90°, 45°, 자유 · 조각 모양 3가지와 복잡도 · 자석 세기 · 원본 미리보기, 바탕 그림, 힌트 켜고 끄기
 

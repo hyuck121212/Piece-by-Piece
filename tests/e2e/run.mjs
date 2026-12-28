@@ -13,7 +13,7 @@ const sha = (b) => createHash('sha256').update(b).digest('hex');
 /** Starts a game from a bundled picture through the real screens. */
 async function begin(p, { art = 'balloons', n = 9, rot = '없음', options = {} } = {}) {
   await p.goto(URL_); await p.evaluate((o) => { const k = 'pbp:settings', s = JSON.parse(localStorage.getItem(k) ?? '{}'); localStorage.setItem(k, JSON.stringify({ ...s, ...o })); }, options.settings ?? {});
-  await p.reload(); await p.click(`[data-art=${art}]`); await setup(p, n, rot);
+  await p.reload(); await p.goto(`${URL_}#/setup?art=${art}`); await setup(p, n, rot);
 }
 async function setup(p, n, rot) {
   await p.evaluate(() => { window.__play = undefined; }); // so that ready() waits for the new game, not the last one
@@ -160,7 +160,7 @@ const T = {
     for (const [f, w, h] of [['landscape.jpg', 1800, 1200], ['portrait.webp', 1200, 1800], ['square.png', 1000, 1000], ['alpha.png', 900, 700], ['low.png', 1200, 900], ['exif6.jpg', 600, 400], ['photo.heic', 1000, 750]]) {
       await p.setInputFiles('[data-testid=file]', FIX + f); await p.waitForSelector('.edit .info', { timeout: 30000 }); assert.match(await p.locator('.info span').innerText(), new RegExp(`^${w} × ${h} `), f);
       if (f === 'exif6.jpg') { const c = await p.evaluate(() => { const c = document.querySelector('.crop-wrap canvas'), g = c.getContext('2d'), at = (x) => [...g.getImageData(c.width * x, c.height / 2, 1, 1).data]; return [at(0.25), at(0.75)]; }); assert(c[0][0] > 180 && c[1][2] > 180, 'upright: red left, blue right'); }
-      await p.getByRole('button', { name: '다른 사진' }).click(); await p.waitForSelector('.hero');
+      await p.getByRole('button', { name: '다른 사진' }).click(); await p.waitForSelector('.home');
     }
     for (const [f, msg] of [['broken.jpg', '손상'], ['notes.jpg', '형식'], ['empty.png', '빈 파일']]) { await p.setInputFiles('[data-testid=file]', FIX + f); await p.waitForFunction((m) => document.querySelector('.toast.bad')?.textContent.includes(m), msg); }
   },
@@ -178,20 +178,20 @@ const T = {
     for (const [k, n] of [['cut', '이 조각 그대로'], ['progress', '진행 상황까지'], ['picture', '그림과 설정만']]) { await p.getByRole('button', { name: '메뉴' }).click(); await p.getByRole('button', { name: '친구에게 보내기' }).click(); const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: n }).click()]); files[k] = await readFile(await d.path()); await p.waitForTimeout(200); }
     // a friend's browser
     const c2 = await c.browser().newContext(DESK), q = await c2.newPage(); await q.goto(URL_);
-    const open = async (buf) => { await q.goto(URL_); await q.waitForSelector('.hero'); await q.setInputFiles('[data-testid=pbp]', { name: 'x.pbp', mimeType: 'application/octet-stream', buffer: buf }); }, get = () => q.evaluate(() => [JSON.stringify(__play.pz.edges.map((e) => [...e.pts])), JSON.stringify(__play.game.state())]);
+    const open = async (buf) => { await q.goto(URL_); await q.waitForSelector('.home'); await q.setInputFiles('[data-testid=pbp]', { name: 'x.pbp', mimeType: 'application/octet-stream', buffer: buf }); }, get = () => q.evaluate(() => [JSON.stringify(__play.pz.edges.map((e) => [...e.pts])), JSON.stringify(__play.game.state())]);
     await open(files.progress); await ready(q); assert.deepEqual(await get(), s, 'progress file restores everything'); await open(files.cut); await q.waitForFunction(() => location.hash.startsWith('#/play')); await ready(q); assert.equal((await get())[0], s[0], 'same cut'); await open(files.picture); await q.waitForFunction(() => location.hash.startsWith('#/play')); await ready(q); assert.notEqual((await get())[0], s[0], 'new cut'); assert.equal(await q.evaluate(() => __play.pz.pieces.length), 30);
     const bad = Buffer.from(files.cut); bad.writeInt16LE(-3000, bad.length - (await stat('public/art/irises.webp')).size - 4000); await open(bad.subarray(0, bad.length - 10)); await q.waitForSelector('.toast.bad');
     await q.goto(URL_ + '#/new?art=lion&count=97&rotation=quarter&shape=angular&complexity=3&mode=free'); await q.reload(); await q.waitForSelector('.setup'); assert.equal(await q.getByLabel('직접').inputValue(), '97'); await q.getByRole('button', { name: '퍼즐 시작' }).click(); await ready(q); assert.deepEqual(await q.evaluate(() => [__play.pz.pieces.length, __play.pz.shape, __play.opt.rotation]), [97, 'angular', 'quarter']); await c2.close();
   },
   async 'modes'(p) {
-    await p.goto(URL_); await p.click('[data-art=andes]'); await p.getByRole('radio', { name: '기록 도전' }).click(); await setup(p, 9, '없음'); assert.equal(await p.getByRole('button', { name: '힌트' }).count(), 0); assert.equal(await p.getByRole('button', { name: '원본 보기' }).count(), 0);
-    await p.goto(URL_); await p.click('[data-art=andes]'); await p.getByRole('radio', { name: '시간 제한' }).click(); await setup(p, 9, '없음'); await p.evaluate(() => { __play.stats.ms = 20 * 60000 - 900; }); await p.waitForSelector('text=시간이 다 됐어요', { timeout: 4000 }); await p.getByRole('button', { name: '제한 없이 계속' }).click(); await p.waitForTimeout(500); assert.equal(await p.locator('dialog[open]').count(), 0);
+    await p.goto(URL_ + '#/setup?art=andes'); await p.getByRole('radio', { name: '기록 도전' }).click(); await setup(p, 9, '없음'); assert.equal(await p.getByRole('button', { name: '힌트' }).count(), 0); assert.equal(await p.getByRole('button', { name: '원본 보기' }).count(), 0);
+    await p.goto(URL_ + '#/setup?art=andes'); await p.getByRole('radio', { name: '시간 제한' }).click(); await setup(p, 9, '없음'); await p.evaluate(() => { __play.stats.ms = 20 * 60000 - 900; }); await p.waitForSelector('text=시간이 다 됐어요', { timeout: 4000 }); await p.getByRole('button', { name: '제한 없이 계속' }).click(); await p.waitForTimeout(500); assert.equal(await p.locator('dialog[open]').count(), 0);
     const t0 = await p.evaluate(() => __play.elapsed()); await p.getByRole('button', { name: '메뉴' }).click(); const t1 = await p.evaluate(() => __play.elapsed()); await p.waitForTimeout(600); assert.equal(await p.evaluate(() => __play.elapsed()), t1, 'clock stops in the menu'); assert(t1 >= t0);
   },
   async 'challenge-same-for-all'(p, c) {
     const turns = () => JSON.stringify([__play.pz.edges.map((e) => [...e.pts]), __play.pz.pieces.map((q) => __play.game.group(q.id).r)]);
     await p.goto(URL_); await p.click('.daily'); await p.click('[data-level=hard] .btn'); await ready(p); const cut = await p.evaluate(turns); assert.equal(await p.getByRole('button', { name: '힌트' }).count(), 0, 'no hints');
-    const c2 = await c.browser().newContext({ ...PHONE, locale: 'en-US', colorScheme: 'dark' }), q = await c2.newPage(); await q.goto(URL_); assert.match(await q.locator('h1').innerText(), /piece together today/); await q.click('.daily'); await q.click('[data-level=hard] .btn'); await ready(q);
+    const c2 = await c.browser().newContext({ ...PHONE, locale: 'en-US', colorScheme: 'dark' }), q = await c2.newPage(); await q.goto(URL_); assert.match(await q.locator('h1').innerText(), /Which picture/); await q.click('.daily'); await q.click('[data-level=hard] .btn'); await ready(q);
     assert.equal(await q.evaluate(turns), cut, 'everyone gets the same cut and the same turns'); await q.screenshot({ path: '.tooling/shots/e2e-dark.png' }); await c2.close();
     await p.getByRole('button', { name: '메뉴' }).click(); assert.equal(await p.evaluate(() => getComputedStyle(document.querySelector('.board')).filter), 'blur(22px)', 'no studying the board while the clock stands still'); await p.getByRole('button', { name: '닫기' }).click();
     // leaving and returning continues the same attempt
@@ -222,11 +222,23 @@ const T = {
     await q.goto(process.env.RANK_APP + '#/challenge'); await q.waitForSelector('.ranks .me'); assert.deepEqual(await q.locator('.ranks li b').evaluateAll((l) => l.map((x) => x.firstChild.textContent)), ['빠른 수달', '느린 거북이']);
     await q.getByRole('button', { name: '내 기록 지우기' }).click(); await q.locator('dialog').getByRole('button', { name: '내 기록 지우기' }).click(); await q.waitForSelector('text=순위 서버에서 지웠어요'); await p.goto(process.env.RANK_APP + '#/challenge'); await p.reload(); await p.waitForSelector('.ranks .me'); assert.equal(await p.locator('.ranks li').count(), 1); await p.getByRole('button', { name: '내 기록 지우기' }).click(); await p.locator('dialog').getByRole('button', { name: '내 기록 지우기' }).click(); await p.waitForSelector('text=순위 서버에서 지웠어요'); await c2.close(); // leaves nothing behind for the next run
   },
-  async 'photo-window'(p) {
-    await p.goto(URL_); await p.getByRole('button', { name: '사진 고르기' }).click(); await p.waitForSelector('text=사진이 없으면 여기 있는 사진으로 해도 돼요');
-    const d = p.locator('dialog'), n = {}; for (const th of ['nature', 'animals', 'flowers', 'sea', 'space', 'food', 'city', 'painting']) { await d.locator(`[data-theme-id=${th}]`).click(); n[th] = await d.locator('[data-art]').count(); assert(n[th] >= 3, `${th}: ${n[th]} pictures`); assert(await d.locator('.wall img').first().evaluate(async (i) => { await i.decode(); return i.naturalWidth > 200; })); }
-    await d.locator('[data-theme-id=space]').click(); const first = await d.locator('.tryit b').innerText(); await d.getByRole('button', { name: '다른 거 추천' }).click(); assert.notEqual(await d.locator('.tryit b').innerText(), first); await d.getByRole('button', { name: '이걸로 할래요' }).click(); await setup(p, 9, '없음'); await p.evaluate(() => __play.game.groups.size);
-    await p.goto(URL_); await p.getByRole('button', { name: '사진 고르기' }).click(); const [ch] = await Promise.all([p.waitForEvent('filechooser'), p.getByRole('button', { name: '내 사진 불러오기' }).click()]); await ch.setFiles('public/art/irises.webp'); await p.waitForSelector('.edit');
+  async 'photo-or-theme'(p) {
+    await p.goto(URL_); await p.waitForSelector('.two svg image'); assert.equal(await p.locator('.two button').count(), 2, 'two ways to begin'); assert.equal(await p.locator('[data-art]').count(), 0, 'no wall of pictures on the first screen');
+    assert(await p.evaluate(() => document.documentElement.scrollHeight <= innerHeight), 'everything fits without scrolling');
+    const size = p.viewportSize(); for (const [width, height] of [[844, 390], [390, 844], [320, 568]]) { await p.setViewportSize({ width, height }); await p.waitForTimeout(250); const r = await p.locator('.two button[data-testid]').evaluateAll((l) => l.map((x) => { const t = x.querySelector('b').getBoundingClientRect(), bar = document.querySelector('.tabs').getBoundingClientRect(); return t.top >= 0 && t.bottom <= bar.top && t.left >= 0 && t.right <= innerWidth; })); assert.deepEqual(r, [true, true], `both ways in are visible at ${width}x${height}`); } await p.setViewportSize(size);
+    // no photo: a theme first, then three pictures of it at a time
+    await p.getByTestId('none').click(); await p.waitForSelector('.themes [data-theme-id=space]'); assert.equal(await p.locator('.themes [data-theme-id]').count(), 8); assert.equal(await p.locator('[data-art]').count(), 0); await p.locator('.themes [data-theme-id=space]').click(); await p.waitForSelector('[data-art]');
+    const ids = () => p.locator('[data-art]').evaluateAll((l) => l.map((x) => x.dataset.art));
+    for (const th of ['nature', 'animals', 'flowers', 'sea', 'space', 'food', 'city', 'painting']) {
+      await p.locator(`.switch [data-theme-id=${th}]`).click(); await p.waitForSelector(`.switch [data-theme-id=${th}].on`); await p.waitForSelector('[data-art]'); const a = await ids(); assert.equal(a.length, 3, `${th}: three at a time`);
+      assert(await p.locator('.prints img').first().evaluate(async (i) => { await i.decode(); return i.naturalWidth > 200; })); await p.getByRole('button', { name: '다른 사진 보기' }).click(); assert((await ids()).some((x) => !a.includes(x)), `${th}: others are others`);
+    }
+    await p.getByRole('button', { name: '뒤로' }).click(); await p.waitForSelector('.themes'); await p.locator('.themes [data-theme-id=animals]').click(); await p.waitForSelector('[data-art]');
+    await p.getByRole('button', { name: '다른 사진 보기' }).click(); const same = await ids(); await p.locator('[data-art]').nth(1).click(); await p.waitForSelector('.setup'); await p.goBack(); await p.waitForSelector('[data-art]'); assert.deepEqual(await ids(), same, 'the same three after coming back'); await p.locator('[data-art]').first().click(); await setup(p, 9, '없음'); assert.equal(await p.evaluate(() => __play.pz.pieces.length), 9);
+    // solved pictures step back behind the new ones
+    await p.goto(URL_ + '#/setup?art=fox'); await setup(p, 9, '없음'); await solveMouse(p, 0); await p.waitForSelector('.result'); await p.goto(URL_ + '#/pick/animals'); await p.waitForSelector('[data-art]'); assert(!(await ids()).includes('fox'));
+    // an own photo: one press opens the file window
+    await p.goto(URL_); const [ch] = await Promise.all([p.waitForEvent('filechooser'), p.getByTestId('mine').click()]); await ch.setFiles('public/art/irises.webp'); await p.waitForSelector('.edit'); await p.getByRole('button', { name: '다른 사진' }).click(); await p.waitForSelector('.two');
   },
   async 'shop'(p) {
     await p.goto(URL_); await p.waitForFunction(() => JSON.parse(localStorage.getItem('pbp:wallet') ?? '{}').welcomed); await p.evaluate(() => localStorage.setItem('pbp:wallet', JSON.stringify({ coins: 500, welcomed: true }))); await p.goto(URL_ + '#/shop'); await p.reload(); await p.waitForFunction(() => document.querySelectorAll('.goods img').length > 5);
@@ -282,7 +294,7 @@ const T = {
   },
   async 'offline'(p, c) {
     if (!(await p.goto(URL_).then(() => p.evaluate(() => 'serviceWorker' in navigator)))) return; await p.evaluate(() => navigator.serviceWorker.ready); await p.evaluate(() => navigator.serviceWorker.controller || new Promise((r) => navigator.serviceWorker.addEventListener('controllerchange', r))); await p.evaluate(async () => { (await navigator.serviceWorker.ready).active.postMessage('warm'); }); await p.evaluate(async () => { for (let i = 0; i < 100 && !(await caches.match('./art/wave.webp')); i++) await new Promise((r) => setTimeout(r, 200)); });
-    await c.setOffline(true); await p.reload(); await p.waitForSelector('.hero'); await p.click('[data-art=pitcher]'); await setup(p, 9, '없음'); assert.equal(await p.evaluate(() => __play.pz.pieces.length), 9); await c.setOffline(false);
+    await c.setOffline(true); await p.reload(); await p.waitForSelector('.home'); await p.goto(URL_ + '#/setup?art=pitcher'); await setup(p, 9, '없음'); assert.equal(await p.evaluate(() => __play.pz.pieces.length), 9); await c.setOffline(false);
   },
   async 'sound-in-time'(p) {
     await begin(p, { n: 16, art: 'wave', rot: '90°', options: { settings: { options: { start: 'table' }, volumes: { master: 1, effects: 1, music: 1, muted: false } } } });

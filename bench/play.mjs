@@ -9,7 +9,7 @@ const p = await c.newPage(); p.on('pageerror', (e) => console.log('ERR', e.messa
 await p.goto(URL_); await p.evaluate(() => localStorage.setItem('pbp:settings', JSON.stringify({ options: { start: 'table' } })));
 
 async function start(n, art = 'wave') {
-  await p.evaluate(() => { location.hash = ''; }); await p.goto(URL_ + '?' + Math.random()); await p.click(`[data-art=${art}]`); await p.getByLabel('직접').fill(String(n)); await p.getByRole('radio', { name: '없음', exact: true }).click();
+  await p.evaluate(() => { location.hash = ''; }); await p.goto(URL_ + '?' + Math.random()); await p.goto(URL_ + '#/setup?art=' + art); await p.getByLabel('직접').fill(String(n)); await p.getByRole('radio', { name: '없음', exact: true }).click();
   const ms = await p.evaluate(() => new Promise((ok) => { window.__play = undefined; const t = performance.now(); [...document.querySelectorAll('button')].find((x) => x.textContent.includes('퍼즐 시작')).click(); const f = () => (window.__play && !document.querySelector('.veil') ? ok(performance.now() - t) : setTimeout(f, 4)); f(); }));
   await p.waitForFunction(() => __play.game.state().groups.some((g) => g.x || g.y)); await p.waitForTimeout(1700); return ms;
 }
@@ -45,7 +45,7 @@ if (kind === 'fps' || phone) {
   const mem = () => p.evaluate(() => { gc(); gc(); return +(performance.memory.usedJSHeapSize / 1048576).toFixed(1); }), out = [];
   for (let i = 0; i < 16; i++) { // stay on one page load: leave to the start screen and make another puzzle
     // no element handles here: they would keep old screens alive
-    if (!i) await start(100); else { await p.evaluate(() => { location.hash = '#/'; }); await p.click('[data-art=wave]'); await p.getByLabel('직접').fill('100'); await p.evaluate(() => { window.__play = undefined; }); await p.getByRole('button', { name: '퍼즐 시작' }).click(); await p.waitForFunction(() => window.__play && !document.querySelector('.veil')); await p.waitForTimeout(1500); }
+    if (!i) await start(100); else { await p.evaluate(() => { location.hash = '#/setup?art=wave'; }); await p.getByLabel('직접').fill('100'); await p.evaluate(() => { window.__play = undefined; }); await p.getByRole('button', { name: '퍼즐 시작' }).click(); await p.waitForFunction(() => window.__play && !document.querySelector('.veil')); await p.waitForTimeout(1500); }
     await solve(); await p.waitForFunction(() => !!document.querySelector('.result')); await p.waitForTimeout(300); const m = await cdp.send('Memory.getDOMCounters'); out.push([await mem(), m.nodes, m.jsEventListeners].join('/'));
   } console.log('JS heap MB / DOM nodes / listeners after each finished game:', out.join('  '));
 }
